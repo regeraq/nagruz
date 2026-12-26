@@ -84,6 +84,7 @@
 @media (max-width: 767px) {
   .vk-profile .vk-account { padding-top: 80px; width: calc(100% - 32px); }
   .vk-profile .vk-person { gap: 16px; }
+  .vk-profile .vk-pencil { width: 44px; height: 44px; bottom: -8px; }
   .vk-profile .vk-account-summary { margin: 20px 0 12px; padding: 16px; gap: 16px 8px; }
   .vk-profile .vk-account-summary button { font-size: 13px; }
   .vk-profile .vk-account-summary button:first-child {

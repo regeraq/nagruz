@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, varchar, timestamp, integer, decimal, boolean, jsonb } from "drizzle-orm/pg-core";
+import { uniqueIndex, pgTable, text, varchar, timestamp, integer, decimal, boolean, jsonb } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 import { relations } from "drizzle-orm";
@@ -195,11 +195,12 @@ export const orders = pgTable("orders", {
   customerEmail: text("customer_email"),
   customerPhone: text("customer_phone"),
   deliveryAddress: text("delivery_address"),
+  requestId: varchar("request_id", {length:36}),
   paymentDetails: text("payment_details"),
   reservedUntil: timestamp("reserved_until"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
-});
+}, table => [uniqueIndex("orders_user_request_idx").on(table.userId, table.requestId)]);
 
 export const insertOrderSchema = createInsertSchema(orders).omit({
   id: true,
@@ -230,12 +231,13 @@ export type Order = typeof orders.$inferSelect;
  * и статус «оплачено». Лишние поля в теле запроса zod просто отбрасывает.
  */
 export const createOrderRequestSchema = z.object({
+  requestId: z.string().uuid().optional(),
   productId: z.string().min(1, "Не указан товар"),
   quantity: z.number().int().min(1, "Минимальное количество - 1").max(99, "Максимальное количество - 99"),
   paymentMethod: z.string().min(1, "Выберите способ оплаты").max(100),
   promoCode: z.string().trim().max(64).nullable().optional(),
-  customerName: z.string().min(2, "Имя должно содержать минимум 2 символа").max(200),
-  customerEmail: z.string().email("Введите корректный email"),
+  customerName: z.string().trim().min(2, "Имя должно содержать минимум 2 символа").max(200),
+  customerEmail: z.string().trim().email("Введите корректный email").max(254),
   customerPhone: z.string().min(5, "Введите корректный номер телефона").max(50),
   deliveryAddress: z.string().trim().max(500).nullable().optional(),
 });
