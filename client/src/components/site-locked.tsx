@@ -22,6 +22,7 @@ export function SiteLocked({ notice }: { notice: string }) {
 
   useEffect(() => {
     document.title = "Вход в VoltKeeper";
+    document.documentElement.classList.toggle("dark", localStorage.getItem("theme") !== "light");
   }, []);
 
   async function onSubmit(e: React.FormEvent) {
@@ -64,8 +65,8 @@ export function SiteLocked({ notice }: { notice: string }) {
     <main className="vk-login">
       <div className="vk-cover" aria-hidden="true">
         <div className="vk-brand"><img src="/favicon-96.png" width="36" height="36" alt="" />VoltKeeper</div>
-        <LoadStack />
-        <p>Оборудование для испытаний<br />генераторов и ИБП</p>
+        <div className="vk-exhibit"><LoadStack /></div>
+        <p>Нагрузочные устройства<br />для генераторов и ИБП</p>
       </div>
       <section>
         <div className="vk-caption">Личный кабинет</div>
