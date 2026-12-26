@@ -2991,6 +2991,7 @@ export default function Admin() {
                         <div>
                           <Label className="text-sm text-muted-foreground mb-1 block">Телефон</Label>
                           <p className="font-medium">{selectedOrderForDetails.customerPhone || "—"}</p>
+                        </div><div className="col-span-2"><Label className="text-sm text-muted-foreground mb-1 block">Адрес доставки</Label><p className="font-medium break-words">{selectedOrderForDetails.deliveryAddress || "Не указан"}</p>
                         </div>
                         <div>
                           <Label className="text-sm text-muted-foreground mb-1 block">Товар</Label>

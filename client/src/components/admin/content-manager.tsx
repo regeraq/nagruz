@@ -152,67 +152,48 @@ function Editor({ initial }: { initial: ContentWorkspace }) {
   }, [q, drafts, byKey]);
 
   return (
-    <fieldset disabled={pending} className="space-y-4 min-w-0">
-      <div className="sticky top-14 sm:top-16 md:top-20 z-10 flex flex-wrap items-center gap-2 py-3 bg-background border-b">
-        <p role="status" className="mr-auto text-sm text-muted-foreground">{dirty ? "Есть несохранённые правки" : count ? "Черновик сохранён" : "Опубликованная версия"}{count ? " · " + count : ""}</p>
-        <Button size="sm" variant="outline" onClick={() => setPreview(true)}>Предпросмотр</Button>
-        <Button size="sm" variant="outline" disabled={!dirty} onClick={() => save("draft")}>Сохранить черновик</Button>
-        <Button size="sm" disabled={!count} onClick={() => save("publish")}>Опубликовать</Button>
-        {workspace.canUndo && <Button size="sm" variant="ghost" onClick={() => save("undo")}><RotateCcw />Откатить</Button>}
+    <fieldset disabled={pending} className="vk-cms">
+      <div className="vk-cms-head">
+        <div>
+          <div className="vk-caption">Управление содержимым</div>
+          <h3>Страницы сайта</h3>
+          <p>Выберите страницу, откройте нужную секцию и измените поля. Черновики не видны посетителям.</p>
+        </div>
+        <Button type="button" variant="outline" onClick={() => setPreview(true)}>Предпросмотр</Button>
       </div>
       {preview && <Preview page={pageId} content={{ ...byKey, ...drafts }} close={() => setPreview(false)} />}
 
-      <div className="relative">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-        <Input
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Найдите текст, который хотите поменять — например «Получить спецификацию»"
-          className="pl-9 h-11"
-        />
+      <div className="vk-cms-tools">
+        <div className="min-w-0 space-y-2">
+          <label htmlFor="vk-cms-page" className="text-sm font-medium">Страница</label>
+          <select id="vk-cms-page" value={pageId} onChange={event => {setPageId(event.target.value); setQuery("");}}>
+            {CONTENT_PAGES.map(page => <option key={page.id} value={page.id}>{page.label}</option>)}
+          </select>
+          <p className="text-xs text-muted-foreground">{activePage.description}</p>
+        </div>
+        <div className="min-w-0 space-y-2">
+          <label htmlFor="vk-cms-search" className="text-sm font-medium">Найти текст на всём сайте</label>
+          <div className="relative">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+            <Input id="vk-cms-search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Например, характеристики" className="pl-9 h-11" />
+          </div>
+          {q && <div className="flex items-center justify-between gap-2 text-sm"><span role="status">Найдено: {searchHits}</span><Button variant="ghost" size="sm" onClick={() => setQuery("")}>Очистить</Button></div>}
+        </div>
       </div>
-      {q && (
-        <p className="text-sm text-muted-foreground">
-          Найдено: {searchHits}. Откройте нужную страницу слева или листайте список ниже.
-        </p>
-      )}
 
-      <div className="grid lg:grid-cols-[190px_minmax(0,1fr)] gap-4">
-        <nav className="flex lg:flex-col gap-1 overflow-x-auto lg:overflow-visible pb-1">
-          {CONTENT_PAGES.map((page) => {
-            const active = page.id === pageId;
-            return (
-              <button
-                key={page.id}
-                type="button"
-                aria-pressed={active} onClick={() => {setQuery(''); setPageId(page.id);}}
-                className={`text-left rounded-lg px-3 py-2 text-sm whitespace-nowrap transition-colors ${
-                  active
-                    ? "bg-primary text-primary-foreground"
-                    : "hover:bg-muted text-foreground"
-                }`}
-              >
-                <div className="font-medium">{page.label}</div>
-                <div className={`text-[11px] leading-snug ${active ? "opacity-80" : "text-muted-foreground"}`}>
-                  {page.description}
-                </div>
-              </button>
-            );
-          })}
-        </nav>
+      <div className="vk-cms-actions">
+        <div className="vk-cms-status" role="status"><span data-dirty={dirty}>{dirty ? "Есть несохранённые правки" : count ? "Черновик сохранён" : "Опубликованная версия"}</span><small>{count ? "Полей в черновике: " + count : "Изменения не внесены"}</small></div>
+        <div className="vk-cms-actionbuttons">
+          {workspace.canUndo && <Button size="sm" variant="outline" onClick={() => save("undo")}><RotateCcw /> Откатить</Button>}
+          <Button size="sm" variant="outline" disabled={!dirty} onClick={() => save("draft")}>Сохранить черновик</Button>
+          <Button size="sm" disabled={!count} onClick={() => save("publish")}>Опубликовать</Button>
+        </div>
+      </div>
 
-        <div className="space-y-8 min-w-0">
-          {!q && (
-            <div>
-              <h3 className="text-lg font-semibold">{activePage.label}</h3>
-              <p className="text-sm text-muted-foreground">
-                Черновик доступен администраторам. Публикация обновит все изменённые страницы. Пустое поле возвращает стандартный текст.
-              </p>
-            </div>
-          )}
-
-          {!q && pageId === "home" && <details className="rounded-lg border p-3">
-            <summary className="cursor-pointer font-medium">Порядок и видимость секций</summary>
+      <div className="vk-cms-content">
+        {!q && <div className="vk-cms-pagehead"><h3>{activePage.label}</h3><span>{count ? "В черновике: " + count : "Нет изменений"}</span></div>}
+          {!q && pageId === "home" && <details className="vk-cms-section">
+            <summary><span>Порядок и видимость секций</span><small>{layout.filter(row => row.visible).length} из {layout.length}</small></summary>
             <p className="text-sm text-muted-foreground my-3">Выбор модели открывает страницу, заявка завершает её. Характеристики всегда доступны.</p>
             {layout.map((row,index) => {
               function move(direction: number) {
@@ -221,7 +202,7 @@ function Editor({ initial }: { initial: ContentWorkspace }) {
                 next.splice(index + direction, 0, row);
                 setDraft("home_layout", JSON.stringify(next));
               }
-              return <div key={row.id} className="flex items-center gap-2 py-2 border-t">
+              return <div key={row.id} className="vk-cms-layoutrow">
                 <label className="flex items-center gap-2 text-sm flex-1">
                   <input type="checkbox" className="size-5 shrink-0" checked={row.visible} disabled={row.id === "specifications"}
                     onChange={() => setDraft("home_layout", JSON.stringify(layout.map(item => item === row ? {...row, visible: !row.visible} : item)))} />
@@ -238,7 +219,7 @@ function Editor({ initial }: { initial: ContentWorkspace }) {
           )}
 
           {visiblePages.map(({ page, groups }) => (
-            <div key={page.id} className="space-y-6">
+            <div key={page.id} className="vk-cms-groups">
               {q && <h3 className="text-lg font-semibold">{page.label}</h3>}
               {groups.map((group) => {
                 const bySection = new Map<string, ContentField[]>();
@@ -249,8 +230,8 @@ function Editor({ initial }: { initial: ContentWorkspace }) {
                   bySection.set(sid, list);
                 }
                 return Array.from(bySection.entries()).map(([sid, fields]) => (
-                  <details key={`${page.id}-${group.id}-${sid}`} open={!!q} className="space-y-3 border-t pt-4">
-                    <summary className="cursor-pointer font-medium">{SECTION_LABELS[sid] || group.label}</summary>
+                  <details key={`${page.id}-${group.id}-${sid}`} open={q ? true : undefined} className="vk-cms-section">
+                    <summary><span>{SECTION_LABELS[sid] || group.label}</span><small>{fields.length} полей{fields.some(field => isDirty(field.key)) ? " · изменено" : ""}</small></summary>
                     {fields.map((preset) => (
                       <FieldEditor
                         key={preset.key}
@@ -284,7 +265,6 @@ function Editor({ initial }: { initial: ContentWorkspace }) {
               ))}
             </section>
           )}
-        </div>
       </div>
     </fieldset>
   );
@@ -307,10 +287,10 @@ function FieldEditor({
 }) {
   const kind = getContentKind(preset.key);
   return (
-    <div className={`rounded-xl border bg-background p-4 space-y-2 ${dirty ? "border-primary/50" : ""}`}>
+    <div className="vk-cms-field" data-dirty={dirty}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="font-medium text-sm">{preset.label}</div>
+          <div className="font-medium text-sm break-words">{preset.label}{dirty && <span className="vk-cms-dirty">Изменено</span>}</div>
           {preset.hint && kind === "text" && (
             <p className="text-xs text-muted-foreground mt-0.5">{preset.hint.replace(/Формат:.*/i, "").trim()}</p>
           )}

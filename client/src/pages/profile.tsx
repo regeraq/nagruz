@@ -1422,6 +1422,7 @@ export default function Profile() {
                                 </div>
                               </div>
 
+                              {order.deliveryAddress && <p className="mt-3 text-sm break-words"><span className="text-muted-foreground">Адрес доставки: </span>{order.deliveryAddress}</p>}
                               {/* Per-order actions */}
                               <div className="flex flex-wrap gap-2 mt-4">
                                 <Button size="sm" variant="outline" onClick={() => setLocation(inquiryLink(order.productId))}>

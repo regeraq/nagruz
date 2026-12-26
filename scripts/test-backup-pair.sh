@@ -28,6 +28,8 @@ counts="$(psql -XAt -v ON_ERROR_STOP=1 -d voltkeeper_test_restored -c '
   SELECT (SELECT count(*) FROM contact_submissions WHERE mail_status = $$accepted$$),
          (SELECT count(*) FROM orders),
          (SELECT count(*) FROM personal_data_consents),
-         (SELECT count(*) FROM commercial_proposal_files)')"
-[[ "$counts" == '1|1|2|1' ]]
+         (SELECT count(*) FROM commercial_proposal_files),
+         (SELECT count(*) FROM orders WHERE delivery_address = $$Тестовый адрес$$),
+         (SELECT count(*) FROM orders WHERE delivery_address IS NULL AND user_id IS NULL AND customer_name = $$Удалённый пользователь$$)')"
+[[ "$counts" == '1|2|2|1|1|1' ]]
 echo "Restored database and uploads OK"

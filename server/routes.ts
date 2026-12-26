@@ -1052,6 +1052,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         customerName: validatedData.customerName,
         customerEmail: validatedData.customerEmail,
         customerPhone: validatedData.customerPhone,
+        deliveryAddress: validatedData.deliveryAddress ?? null,
       });
 
       if (!result.ok) {
@@ -1150,6 +1151,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
                 </tr>
               </table>
               
+              <p><strong>Адрес доставки:</strong> ${escapeHtml(order.deliveryAddress || "Не указан, уточнить с клиентом")}</p>
               <!-- Детали заказа -->
               <h3 style="color: #333; margin-top: 25px; margin-bottom: 15px; font-size: 18px; border-bottom: 2px solid #e0e0e0; padding-bottom: 10px;">📦 Детали заказа</h3>
               <table style="width: 100%; border-collapse: collapse; margin-bottom: 20px;">
