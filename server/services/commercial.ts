@@ -1,5 +1,5 @@
 import { db } from "../db";
-import { contactSubmissions, commercialProposalFiles } from "@shared/schema";
+import { contactSubmissions } from "@shared/schema";
 import { eq } from "drizzle-orm";
 import { fileService } from "./files";
 import type { ContactSubmission, CommercialProposalFile } from "@shared/schema";

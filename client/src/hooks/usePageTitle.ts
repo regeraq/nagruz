@@ -40,9 +40,10 @@ function setCanonical(href: string) {
  *
  * На главной <title> не трогаем — там он зависит от выбранного устройства.
  */
-export function usePageTitle() {
+export function usePageTitle(privateMode: boolean, enabled: boolean) {
   const [location] = useLocation();
   const { data: settingsData } = useQuery({
+    enabled,
     queryKey: ['/api/settings'],
     queryFn: async () => {
       const res = await apiRequest("GET", "/api/settings");
@@ -52,6 +53,11 @@ export function usePageTitle() {
   });
 
   useEffect(() => {
+    if (!enabled) {
+      document.title = "Вход в VoltKeeper";
+      setMeta("robots", "noindex, nofollow");
+      return;
+    }
     const path = normalizePath(location);
     const isHome = path === "/";
     const page = getPageMeta(path);
@@ -73,7 +79,7 @@ export function usePageTitle() {
 
     setMeta("description", description);
     setMeta("keywords", byKey("seo_keywords"));
-    setMeta("robots", page.noindex ? "noindex, follow" : null);
+    setMeta("robots", privateMode ? "noindex, nofollow" : page.noindex ? "noindex, follow" : null);
     setCanonical(`${SITE_URL}${isHome ? "/" : path}`);
 
     setMeta("og:type", "website", "property");
@@ -81,5 +87,5 @@ export function usePageTitle() {
     setMeta("og:title", title, "property");
     setMeta("og:description", description, "property");
     setMeta("og:url", `${SITE_URL}${isHome ? "/" : path}`, "property");
-  }, [settingsData, location]);
+  }, [settingsData, location, enabled, privateMode]);
 }

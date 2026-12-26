@@ -1,7 +1,7 @@
 import { clearLegacyTokens, logoutSession } from "@/lib/auth";
 import { useState, useEffect } from "react";
 import { useLocation } from "wouter";
-import { Menu, X, Gauge, User, LogOut, Settings } from "lucide-react";
+import { Menu, X, ChevronDown, User, LogOut, Settings } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/theme-toggle";
 import {
@@ -12,19 +12,13 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "@/lib/utils";
 import { useSiteContent } from "@/hooks/useSiteContent";
 import { useSiteAccess } from "@/hooks/useSiteAccess";
 
-interface User {
-  id: string;
-  email: string;
-  firstName?: string | null;
-  lastName?: string | null;
-  avatar?: string | null;
-  role: string;
-}
+import { useCurrentUser, type UserData } from "@/hooks/useCurrentUser";
+import { useCatalog } from "@/hooks/useCatalog";
 
 interface NavigationProps {
   selectedDevice?: string;
@@ -50,69 +44,7 @@ export function Navigation({ selectedDevice = "nu-100", onDeviceChange, availabl
   const [location, setLocation] = useLocation();
   const queryClient = useQueryClient();
   
-  // Get products to build dynamic device list - synchronized with home page
-  const { data: products = [] } = useQuery({
-    queryKey: ['/api/products'],
-    queryFn: async () => {
-      try {
-        // Add cache-busting parameter to ensure fresh data
-        const timestamp = Date.now();
-        const res = await fetch(`/api/products?_t=${timestamp}`, {
-          credentials: "include",
-          headers: {
-            'Accept': 'application/json',
-            'Cache-Control': 'no-cache',
-          },
-        });
-        
-        if (!res.ok) {
-          if (res.status === 404) {
-            return [];
-          }
-          throw new Error(`HTTP ${res.status}: ${res.statusText}`);
-        }
-        
-        const data = await res.json();
-        
-        let productsArray: any[] = [];
-        
-        if (!Array.isArray(data)) {
-          if (data && typeof data === 'object') {
-            if (Array.isArray(data.products)) productsArray = data.products;
-            else if (Array.isArray(data.data)) productsArray = data.data;
-          }
-        } else {
-          productsArray = data;
-        }
-        
-        // Filter and ensure images are properly formatted
-        return productsArray
-          .filter((p: any) => p && typeof p === 'object' && p.id && p.name)
-          .map((p: any) => {
-            // Ensure images is always an array
-            let images = p.images;
-            if (typeof images === 'string') {
-              try {
-                images = JSON.parse(images);
-              } catch {
-                images = images.trim() ? [images] : [];
-              }
-            }
-            if (!Array.isArray(images)) {
-              images = [];
-            }
-            return { ...p, images };
-          });
-      } catch (error) {
-        console.error('Error fetching products:', error);
-        return [];
-      }
-    },
-    staleTime: 30 * 1000, // 30 seconds - more frequent updates
-    gcTime: 5 * 60 * 1000,
-    refetchOnMount: 'always',
-    refetchOnWindowFocus: true,
-  });
+  const { data: products = [] } = useCatalog();
 
   // Build devices list from products (dynamic, not hardcoded)
   const allDevices = products
@@ -191,30 +123,7 @@ export function Navigation({ selectedDevice = "nu-100", onDeviceChange, availabl
   });
 
   // Get current user
-  const { data: userData, isLoading: isLoadingUser } = useQuery<User | null>({
-    queryKey: ["/api/auth/me"],
-    queryFn: async () => {
-
-      try {
-        const res = await fetch("/api/auth/me", {
-                    credentials: "include",
-        });
-
-        if (res.status === 401) {
-          clearLegacyTokens();
-          return null;
-        }
-
-        if (!res.ok) return null;
-
-        const data = await res.json();
-        return data.user;
-      } catch {
-        return null;
-      }
-    },
-    retry: false,
-  });
+  const { data: userData, isLoading: isLoadingUser } = useCurrentUser();
 
   useEffect(() => {
     const handleScroll = () => {
@@ -240,7 +149,7 @@ export function Navigation({ selectedDevice = "nu-100", onDeviceChange, availabl
     void logoutSession();
   };
 
-  const getUserInitials = (user: User) => {
+  const getUserInitials = (user: UserData) => {
     if (user.firstName && user.lastName) {
       return `${user.firstName[0]}${user.lastName[0]}`.toUpperCase();
     }
@@ -255,10 +164,10 @@ export function Navigation({ selectedDevice = "nu-100", onDeviceChange, availabl
   return (
     <>
       <header
-        className={`fixed top-0 left-0 right-0 z-50 transition-all duration-300 ${
+        className={`vk-header fixed top-0 left-0 right-0 z-50 transition-colors ${
           isScrolled
-            ? "bg-background/95 backdrop-blur-md border-b border-border shadow-sm"
-            : "bg-background/50 backdrop-blur-sm"
+            ? "bg-background border-b border-border"
+            : "bg-background border-b border-transparent"
         }`}
       >
         <nav className="max-w-7xl mx-auto px-3 sm:px-6 md:px-8">
@@ -267,11 +176,10 @@ export function Navigation({ selectedDevice = "nu-100", onDeviceChange, availabl
               <button
                 onClick={() => setLocation("/")}
                 data-testid="button-logo"
-                className="flex items-center gap-1 sm:gap-2 hover-elevate active-elevate-2 rounded-md px-1 sm:px-2 py-1"
+                className="flex items-center gap-2 rounded-md py-1"
               >
-                <div className="w-8 h-8 sm:w-10 sm:h-10 bg-primary rounded-md flex items-center justify-center flex-shrink-0">
-                  <Gauge className="w-4 h-4 sm:w-5 sm:h-5 text-primary-foreground" />
-                </div>
+                <img src="/favicon-96.png" className="h-8 w-8" alt="VoltKeeper" />
+                <span className="hidden sm:inline text-lg tracking-tight font-semibold">VoltKeeper</span>
               </button>
               
               {/* Выбор устройства - теперь видно и на мобильных */}
@@ -283,7 +191,7 @@ export function Navigation({ selectedDevice = "nu-100", onDeviceChange, availabl
                     data-testid="button-device-selector"
                     className="flex items-center gap-1 sm:gap-2 text-xs sm:text-sm h-8 sm:h-9 px-2 sm:px-3"
                   >
-                    <Gauge className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                    <ChevronDown className="order-last h-4 w-4" />
                     <span className="max-w-[80px] sm:max-w-none truncate">
                       {devices.find(d => d.id === selectedDevice)?.name || t("nav_device_fallback")}
                     </span>
@@ -354,7 +262,7 @@ export function Navigation({ selectedDevice = "nu-100", onDeviceChange, availabl
                   <DropdownMenuTrigger asChild>
                     <button className="flex items-center gap-2 rounded-full focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 transition-transform hover:scale-105 active:scale-95">
                       <Avatar className="w-8 h-8 ring-2 ring-background hover:ring-primary transition-all">
-                        <AvatarImage src={userData.avatar || undefined} />
+                        <AvatarImage alt="" src={userData.avatar || undefined} />
                         <AvatarFallback className="text-xs">{getUserInitials(userData)}</AvatarFallback>
                       </Avatar>
                     </button>

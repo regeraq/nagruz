@@ -4,12 +4,18 @@ import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 import { relations } from "drizzle-orm";
 
+export const MAX_CONTACT_BYTES = 10 * 1024 * 1024;
+export const MAX_CONTACT_FILES = 20;
+
 export const contactSubmissions = pgTable("contact_submissions", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   name: text("name").notNull(),
   phone: text("phone").notNull(),
   email: text("email").notNull(),
   company: text("company").notNull(),
+  mailStatus: text("mail_status").notNull().default("legacy"),
+  mailAttempts: integer("mail_attempts").notNull().default(0),
+  mailNextAt: timestamp("mail_next_at", { withTimezone: true }),
   message: text("message").notNull(),
   fileName: text("file_name"),
   fileData: text("file_data"),
@@ -17,6 +23,9 @@ export const contactSubmissions = pgTable("contact_submissions", {
 });
 
 export const insertContactSubmissionSchema = createInsertSchema(contactSubmissions).omit({
+  mailStatus: true,
+  mailAttempts: true,
+  mailNextAt: true,
   id: true,
   createdAt: true,
 }).extend({

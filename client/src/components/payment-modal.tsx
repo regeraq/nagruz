@@ -1,8 +1,8 @@
 import { useState, useEffect } from "react";
 import { 
-  X, Plus, Minus, CreditCard, QrCode, Clock, CheckCircle2, AlertCircle, Loader2, 
+  X, Plus, Minus, CreditCard, QrCode, CheckCircle2, AlertCircle, Loader2,
   Package, Info, User, Heart, ShoppingBag, ArrowRight, ArrowLeft, Sparkles,
-  Mail, Phone, MapPin, Shield, Gift, Star, Truck, Check, ChevronRight
+  Mail, Phone, MapPin, Shield, Gift, Truck, Check, ChevronRight
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,7 +16,8 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Card, CardContent } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiRequest, getQueryFn } from "@/lib/queryClient";
+import { useCurrentUser } from "@/hooks/useCurrentUser";
+import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import type { Product } from "@shared/schema";
 import { SiVisa, SiMastercard } from "react-icons/si";
@@ -52,7 +53,7 @@ export function PaymentModal({ isOpen, onClose, product }: PaymentModalProps) {
   const [discount, setDiscount] = useState(0);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("card");
   const [paymentStatus, setPaymentStatus] = useState<PaymentStatus>("idle");
-  const [timeLeft, setTimeLeft] = useState(15 * 60);
+  const [reservation, setReservation] = useState<{id: string; reservedUntil?: string} | null>(null);
   const [customerName, setCustomerName] = useState("");
   const [customerEmail, setCustomerEmail] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
@@ -70,21 +71,8 @@ export function PaymentModal({ isOpen, onClose, product }: PaymentModalProps) {
   const queryClient = useQueryClient();
 
   // Fetch user data
-  const { data: userData } = useQuery<{
-    success: boolean;
-    user?: {
-      id: string;
-      email: string;
-      firstName?: string;
-      lastName?: string;
-      phone?: string;
-      avatar?: string | null;
-      [key: string]: any;
-    };
-  } | null>({
-    queryKey: ['/api/auth/me'],
-    queryFn: getQueryFn({ on401: "returnNull" }),
-  });
+  const { data: user } = useCurrentUser();
+  const isLoggedIn = !!user;
 
   // Fetch user's favorites
   const { data: favorites = [] } = useQuery({
@@ -97,7 +85,7 @@ export function PaymentModal({ isOpen, onClose, product }: PaymentModalProps) {
       if (!res.ok) return [];
       return res.json();
     },
-    enabled: !!userData?.success,
+    enabled: isOpen && isLoggedIn,
   });
 
   // Fetch user's recent orders
@@ -112,11 +100,9 @@ export function PaymentModal({ isOpen, onClose, product }: PaymentModalProps) {
       const data = await res.json();
       return data.slice(0, 3); // Last 3 orders
     },
-    enabled: !!userData?.success,
+    enabled: isOpen && isLoggedIn,
   });
 
-  const isLoggedIn = userData?.success && userData?.user;
-  const user = userData?.user;
 
   // Check if product is in favorites
   useEffect(() => {
@@ -127,20 +113,11 @@ export function PaymentModal({ isOpen, onClose, product }: PaymentModalProps) {
   }, [product, favorites]);
 
   useEffect(() => {
-    if (isOpen && timeLeft > 0) {
-      const timer = setInterval(() => {
-        setTimeLeft((prev) => Math.max(0, prev - 1));
-      }, 1000);
-      return () => clearInterval(timer);
-    }
-  }, [isOpen, timeLeft]);
-
-  useEffect(() => {
     if (isOpen) {
       setQuantity(1);
       setDiscount(0);
       setPaymentStatus("idle");
-      setTimeLeft(15 * 60);
+      setReservation(null);
       setPromoCodeInput("");
       setValidatedPromoCode(null);
       setCurrentStep("product");
@@ -241,9 +218,11 @@ export function PaymentModal({ isOpen, onClose, product }: PaymentModalProps) {
 
   const createOrderMutation = useMutation({
     mutationFn: async (orderData: any) => {
-      return await apiRequest("POST", "/api/orders", orderData);
+      const response = await apiRequest("POST", "/api/orders", orderData);
+      return (await response.json()).order;
     },
-    onSuccess: () => {
+    onSuccess: (order) => {
+      setReservation(order);
       setPaymentStatus("success");
       queryClient.invalidateQueries({ queryKey: ['/api/products'] });
       queryClient.invalidateQueries({ queryKey: ['/api/orders/user'] });
@@ -294,11 +273,6 @@ export function PaymentModal({ isOpen, onClose, product }: PaymentModalProps) {
   const discountAmount = validatedPromoCode ? (totalAmount * validatedPromoCode.discountPercent) / 100 : 0;
   const finalAmount = totalAmount - discountAmount;
 
-  const formatTime = (seconds: number) => {
-    const mins = Math.floor(seconds / 60);
-    const secs = seconds % 60;
-    return `${mins}:${secs.toString().padStart(2, '0')}`;
-  };
 
   const formatPrice = (amount: number) => {
     return new Intl.NumberFormat('ru-RU', {
@@ -399,12 +373,6 @@ export function PaymentModal({ isOpen, onClose, product }: PaymentModalProps) {
                   Оформление заказа
                 </h2>
                 <div className="flex items-center gap-2 sm:gap-3 mt-0.5 sm:mt-1">
-                  <div className="flex items-center gap-1 sm:gap-1.5 flex-shrink-0">
-                    <Clock className="w-3 h-3 sm:w-4 sm:h-4 text-white/70 flex-shrink-0" />
-                    <span className={`text-[11px] sm:text-sm font-medium tabular-nums ${timeLeft < 60 ? "text-red-200" : "text-white/80"}`}>
-                      {formatTime(timeLeft)}
-                    </span>
-                  </div>
                   {isLoggedIn && (
                     <Badge className="bg-white/20 text-white border-0 text-[10px] sm:text-xs px-1.5 sm:px-2 py-0.5 flex-shrink min-w-0 truncate">
                       <Sparkles className="w-2.5 h-2.5 sm:w-3 sm:h-3 mr-0.5 sm:mr-1 flex-shrink-0" />
@@ -871,10 +839,11 @@ export function PaymentModal({ isOpen, onClose, product }: PaymentModalProps) {
             <div className="space-y-6 animate-fade-in">
               {paymentStatus === "success" ? (
                 <div className="text-center py-8">
-                  <div className="w-24 h-24 mx-auto mb-6 rounded-full bg-gradient-to-br from-emerald-400 to-teal-500 flex items-center justify-center shadow-lg animate-bounce-slow">
+                  <div className="w-24 h-24 mx-auto mb-6 rounded-full bg-gradient-to-br from-emerald-400 to-teal-500 flex items-center justify-center shadow-lg">
                     <CheckCircle2 className="w-12 h-12 text-white" />
                   </div>
-                  <h3 className="text-2xl font-bold mb-2">Заказ успешно оформлен!</h3>
+                  <h3 className="text-2xl font-semibold mb-2">Заказ №{reservation?.id} оформлен</h3>
+                  {reservation?.reservedUntil && <p>Резерв до {new Date(reservation.reservedUntil).toLocaleString("ru-RU")}</p>}
                   <p className="text-muted-foreground mb-6">
                     Мы свяжемся с вами в ближайшее время для подтверждения
                   </p>
@@ -1042,7 +1011,7 @@ export function PaymentModal({ isOpen, onClose, product }: PaymentModalProps) {
               {currentStep === "confirm" ? (
                 <Button
                   onClick={handlePayment}
-                  disabled={paymentStatus === "processing" || timeLeft === 0}
+                  disabled={paymentStatus === "processing"}
                   className="flex-1 h-11 sm:h-12 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-sm sm:text-base font-semibold"
                 >
                   {paymentStatus === "processing" ? (

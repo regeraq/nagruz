@@ -1,3 +1,6 @@
+import { useAdminPage } from "@/components/admin/list-controls";
+import { ContactList } from "@/components/admin/contact-list";
+import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { useLocation } from "wouter";
 import { useState, useEffect, useMemo, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -13,22 +16,20 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Progress } from "@/components/ui/progress";
-import { Separator } from "@/components/ui/separator";
 import { 
   Package, Users, BarChart3, FileText, Settings, Plus, Edit2, Trash2, 
   Save, X, Search, Shield, Tag, Mail, UserPlus, Image, Bell, Upload, Database, Download,
   FileText as FileTextIcon, Phone, Cookie, CheckCircle, TrendingUp, Activity,
-  Crown, Zap, ChevronRight, Eye, Clock, AlertTriangle, Home, LogOut,
-  DollarSign, ShoppingCart, UserCheck, Sparkles, Lock
+  Crown, Eye, Clock, AlertTriangle,
+  ShoppingCart, Lock
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
-import { format, formatDistanceToNow } from "date-fns";
+import { format } from "date-fns";
 import { ru } from "date-fns/locale/ru";
 import { apiRequest } from "@/lib/queryClient";
-import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
-import { AreaChart, Area, XAxis, YAxis, CartesianGrid, BarChart, Bar } from "recharts";
+import { lazy, Suspense } from "react";
+import type { ActivityDay } from "@/components/admin/analytics-charts";
 import { SpecGroupsEditor } from "@/components/admin/spec-groups-editor";
 import { UserDetailDialog } from "@/components/admin/user-detail-dialog";
 import { ContentManager } from "@/components/admin/content-manager";
@@ -87,11 +88,6 @@ export default function Admin() {
   const [orderSearchTerm, setOrderSearchTerm] = useState("");
   const [productSearchTerm, setProductSearchTerm] = useState("");
   
-  // Content management state
-  const [contentKey, setContentKey] = useState("");
-  const [contentValue, setContentValue] = useState("");
-  const [contentPage, setContentPage] = useState("");
-  const [contentSection, setContentSection] = useState("");
   
   // Site contacts state
   const [newContact, setNewContact] = useState({ type: "", value: "", label: "", order: 0 });
@@ -174,17 +170,23 @@ export default function Admin() {
   const queryClient = useQueryClient();
 
   // Fetch current user
-  const { data: userData, isLoading: isLoadingUser } = useQuery({
-    queryKey: ["/api/auth/me"],
-    queryFn: async () => {
-      const res = await fetch("/api/auth/me", {
-        credentials: "include",
-      });
-      if (!res.ok) throw new Error("Failed to fetch user");
-      const data = await res.json();
-      return data.user;
-    },
-  });
+  const { data: userData, isLoading: isLoadingUser } = useCurrentUser();
+  const canManage = userData?.role === "admin" || userData?.role === "superadmin";
+  const [contactPage, setContactPage] = useState(1);
+  const openContact = async (id: string) => {
+      setLoadingContactDetails(true);
+      try {
+        const res = await fetch(`/api/admin/contacts/${id}`);
+        if (!res.ok) throw new Error("Failed to fetch contact details");
+        const data = await res.json();
+        setSelectedContact(data.proposal);
+        setContactFiles(data.files || []);
+      } catch (error) {
+        toast({ title: "Ошибка", description: "Не удалось загрузить детали заявки", variant: "destructive" });
+      } finally {
+        setLoadingContactDetails(false);
+      }
+  };
 
   // Fetch products (all products for admin including inactive)
   const { data: productsData = { products: [] } as any } = useQuery({
@@ -197,7 +199,7 @@ export default function Admin() {
       if (!res.ok) throw new Error("Failed to fetch products");
       return res.json();
     },
-    enabled: !!userData && ["admin", "superadmin"].includes((userData as any)?.role),
+    enabled: canManage && (activeTab === "products"),
   });
 
   const allProducts = productsData?.products || productsData || [];
@@ -226,35 +228,25 @@ export default function Admin() {
       if (!res.ok) throw new Error("Failed to fetch users");
       return res.json();
     },
-    enabled: !!userData && ["admin", "superadmin"].includes((userData as any)?.role),
+    enabled: canManage && (["admins","notifications"].includes(activeTab) || showNotificationDialog),
   });
 
-  // Fetch orders
-  const { data: ordersData = {} as any } = useQuery({
-    queryKey: ["/api/admin/orders"],
-    queryFn: async () => {
-      const res = await fetch("/api/admin/orders", {
-        
-        credentials: "include",
-      });
-      if (!res.ok) throw new Error("Failed to fetch orders");
-      return res.json();
-    },
-    enabled: !!userData && ["admin", "superadmin"].includes((userData as any)?.role),
-  });
+  const userPage = useAdminPage("users", canManage && activeTab === "users", userSearchTerm);
+  const orderPage = useAdminPage("orders", canManage && activeTab === "orders", orderSearchTerm);
 
   // Fetch contact submissions
-  const { data: contactSubmissionsData = {} as any } = useQuery({
-    queryKey: ["/api/admin/contacts"],
+  const { data: contactSubmissionsData, isLoading: loadingContacts, isError: contactsError, refetch: refreshContacts } = useQuery({
+    queryKey: ["/api/admin/contacts", contactPage],
+    refetchInterval: activeTab === "contacts" ? 30_000 : false,
     queryFn: async () => {
-      const res = await fetch("/api/admin/contacts", {
+      const res = await fetch(`/api/admin/contacts?page=${contactPage}`, {
         
         credentials: "include",
       });
       if (!res.ok) throw new Error("Failed to fetch contact submissions");
       return res.json();
     },
-    enabled: !!userData && ["admin", "superadmin"].includes((userData as any)?.role),
+    enabled: canManage && (activeTab === "contacts"),
   });
 
   // Fetch site content
@@ -268,7 +260,7 @@ export default function Admin() {
       if (!res.ok) throw new Error("Failed to fetch site content");
       return res.json();
     },
-    enabled: !!userData && ["admin", "superadmin"].includes((userData as any)?.role),
+    enabled: canManage && (activeTab === "content"),
   });
 
   // Fetch site contacts
@@ -282,7 +274,7 @@ export default function Admin() {
       if (!res.ok) throw new Error("Failed to fetch site contacts");
       return res.json();
     },
-    enabled: !!userData && ["admin", "superadmin"].includes((userData as any)?.role),
+    enabled: canManage && (activeTab === "site-contacts"),
   });
 
   // Fetch cookie settings
@@ -296,7 +288,7 @@ export default function Admin() {
       if (!res.ok) throw new Error("Failed to fetch cookie settings");
       return res.json();
     },
-    enabled: !!userData && ["admin", "superadmin"].includes((userData as any)?.role),
+    enabled: canManage && (activeTab === "compliance"),
   });
   
   const cookieSettingsHydrated = useRef(false);
@@ -317,7 +309,7 @@ export default function Admin() {
       if (!res.ok) throw new Error("Failed to fetch promocodes");
       return res.json();
     },
-    enabled: !!userData && ["admin", "superadmin"].includes((userData as any)?.role),
+    enabled: canManage && (activeTab === "promocodes"),
   });
 
   // Fetch settings
@@ -331,7 +323,7 @@ export default function Admin() {
       if (!res.ok) throw new Error("Failed to fetch settings");
       return res.json();
     },
-    enabled: !!userData && ["admin", "superadmin"].includes((userData as any)?.role),
+    enabled: canManage && (["access","privacy","settings","compliance"].includes(activeTab)),
   });
 
   // Fetch database size information
@@ -374,7 +366,7 @@ export default function Admin() {
   }, [analyticsPeriod]);
 
   // Fetch admin stats (including userActivityByDay)
-  const { data: statsData = {} as any, isFetching: isFetchingStats } = useQuery({
+  const { data: statsData = {} as any, isLoading: loadingStats, isFetching: isFetchingStats, isError: statsError, refetch: reloadStats } = useQuery({
     queryKey: ["/api/admin/stats", statsQueryParams],
     queryFn: async () => {
       const res = await fetch(`/api/admin/stats?${statsQueryParams}`, {
@@ -384,21 +376,17 @@ export default function Admin() {
       if (!res.ok) throw new Error("Failed to fetch stats");
       return res.json();
     },
-    enabled: !!userData && ["admin", "superadmin"].includes((userData as any)?.role),
+    enabled: canManage && ["analytics", "access"].includes(activeTab),
   });
 
   const allUsers = usersData?.users || [];
-  const allOrders = ordersData?.orders || [];
   const contactSubmissions = contactSubmissionsData?.contacts || [];
   const siteContentItems = siteContentData?.content || [];
   const siteContactsItems = siteContactsData?.contacts || [];
   const promoCodes = promoCodesData?.promoCodes || [];
   const stats = statsData?.stats || {};
   const statsPeriod = (statsData?.period as { from?: string; to?: string; days?: number } | undefined) || {};
-  const userActivityByDay = stats.userActivityByDay || [];
-  const activityByDay = (stats.activityByDay as Array<{
-    date: string; registrations: number; logins: number; orders: number; revenue: number; contacts: number;
-  }> | undefined) || [];
+  const activityByDay: ActivityDay[] = stats.activityByDay ?? [];
   const totalRevenue = stats.totalRevenue || 0;
   const periodRevenue = Number(stats.periodRevenue || 0);
   const periodOrders = Number(stats.periodOrders || 0);
@@ -409,29 +397,8 @@ export default function Admin() {
     productId: string; name: string; count: number; revenue: number;
   }> | undefined) || [];
 
-  // Filter users by search term
-  const users = allUsers.filter((u: any) => {
-    if (!userSearchTerm) return true;
-    const search = userSearchTerm.toLowerCase();
-    return (
-      u.email.toLowerCase().includes(search) ||
-      (u.firstName && u.firstName.toLowerCase().includes(search)) ||
-      (u.lastName && u.lastName.toLowerCase().includes(search)) ||
-      (u.phone && u.phone.toLowerCase().includes(search))
-    );
-  });
-
-  // Filter orders by search term
-  const orders = allOrders.filter((o: any) => {
-    if (!orderSearchTerm) return true;
-    const search = orderSearchTerm.toLowerCase();
-    return (
-      o.id.toLowerCase().includes(search) ||
-      (o.customerName && o.customerName.toLowerCase().includes(search)) ||
-      (o.customerEmail && o.customerEmail.toLowerCase().includes(search)) ||
-      (o.productId && o.productId.toLowerCase().includes(search))
-    );
-  });
+  const users = userPage.data?.users ?? [];
+  const orders = orderPage.data?.orders ?? [];
 
   // Fill the forms once from the server. Later refetches must not overwrite
   // values the admin is still typing (that looked like "данные не сохраняются").
@@ -1110,12 +1077,6 @@ export default function Admin() {
   const isSuperAdmin = (userData as any)?.role === "superadmin";
 
   // Calculate stats
-  const pendingOrders = useMemo(() => allOrders.filter((o: any) => o.paymentStatus === 'pending').length, [allOrders]);
-  const newUsersThisWeek = useMemo(() => {
-    const weekAgo = new Date();
-    weekAgo.setDate(weekAgo.getDate() - 7);
-    return allUsers.filter((u: any) => new Date(u.createdAt) > weekAgo).length;
-  }, [allUsers]);
 
   if (isLoadingUser) {
     return (
@@ -1150,148 +1111,38 @@ export default function Admin() {
   const admins = allUsers.filter((u: any) => ["admin", "superadmin", "moderator"].includes(u.role));
 
   const navItems = [
-    { id: "analytics", label: "Аналитика", icon: BarChart3, color: "from-blue-500 to-indigo-500" },
-    { id: "products", label: "Товары", icon: Package, color: "from-violet-500 to-purple-500", badge: allProducts.length },
-    { id: "users", label: "Пользователи", icon: Users, color: "from-cyan-500 to-blue-500", badge: allUsers.length },
-    { id: "admins", label: "Администраторы", icon: Crown, color: "from-amber-500 to-orange-500", badge: admins.length },
-    { id: "orders", label: "Заказы", icon: ShoppingCart, color: "from-emerald-500 to-teal-500", badge: allOrders.length },
-    { id: "contacts", label: "Заявки", icon: Mail, color: "from-pink-500 to-rose-500", badge: contactSubmissions.length },
-    { id: "promocodes", label: "Промокоды", icon: Tag, color: "from-lime-500 to-green-500" },
-    { id: "access", label: "Доступ к сайту", icon: Lock, color: "from-amber-500 to-orange-600" },
-    { id: "content", label: "Тексты сайта", icon: FileTextIcon, color: "from-slate-500 to-gray-600" },
-    { id: "site-contacts", label: "Контакты сайта", icon: Phone, color: "from-teal-500 to-cyan-500" },
-    { id: "compliance", label: "Compliance", icon: Cookie, color: "from-orange-500 to-amber-500" },
-    { id: "privacy", label: "Политика", icon: Shield, color: "from-red-500 to-rose-500" },
-    { id: "notifications", label: "Уведомления", icon: Bell, color: "from-yellow-500 to-amber-500" },
-    { id: "settings", label: "Настройки", icon: Settings, color: "from-gray-500 to-slate-600" },
-    { id: "database", label: "База данных", icon: Database, color: "from-indigo-500 to-violet-500" },
+    { id: "analytics", label: "Аналитика", icon: BarChart3 },
+    { id: "products", label: "Товары", icon: Package, badge: stats.totalProducts },
+    { id: "users", label: "Пользователи", icon: Users, badge: stats.totalUsers },
+    { id: "admins", label: "Администраторы", icon: Crown, badge: usersData?.users ? admins.length : undefined },
+    { id: "orders", label: "Заказы", icon: ShoppingCart, badge: stats.totalOrders },
+    { id: "contacts", label: "Заявки", icon: Mail, badge: stats.totalContacts },
+    { id: "promocodes", label: "Промокоды", icon: Tag },
+    { id: "access", label: "Доступ к сайту", icon: Lock },
+    { id: "content", label: "Тексты сайта", icon: FileTextIcon },
+    { id: "site-contacts", label: "Контакты сайта", icon: Phone },
+    { id: "compliance", label: "Согласия", icon: Cookie },
+    { id: "privacy", label: "Политика", icon: Shield },
+    { id: "notifications", label: "Уведомления", icon: Bell },
+    { id: "settings", label: "Настройки", icon: Settings },
+    { id: "database", label: "База данных", icon: Database },
   ];
 
-  const getUserInitials = () => {
-    if (userData?.firstName && userData?.lastName) {
-      return `${userData.firstName[0]}${userData.lastName[0]}`.toUpperCase();
-    }
-    return userData?.email?.[0]?.toUpperCase() || 'A';
-  };
-
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50/30 to-indigo-50/20 dark:from-slate-950 dark:via-blue-950/20 dark:to-indigo-950/10">
-      {/* Hero Admin Header */}
-      <div className="relative overflow-hidden">
-        <div className="absolute inset-0 bg-gradient-to-br from-slate-900 via-blue-900 to-indigo-900" />
-        <div className="absolute inset-0 bg-[url('data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNjAiIGhlaWdodD0iNjAiIHZpZXdCb3g9IjAgMCA2MCA2MCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48ZyBmaWxsPSJub25lIiBmaWxsLXJ1bGU9ImV2ZW5vZGQiPjxnIGZpbGw9IiNmZmYiIGZpbGwtb3BhY2l0eT0iMC4wMyI+PGNpcmNsZSBjeD0iMzAiIGN5PSIzMCIgcj0iMiIvPjwvZz48L2c+PC9zdmc+')] opacity-50" />
-        
-        {/* Animated background elements */}
-        <div className="absolute top-10 left-10 w-72 h-72 bg-blue-500/10 rounded-full blur-3xl animate-pulse" />
-        <div className="absolute bottom-10 right-10 w-96 h-96 bg-indigo-500/10 rounded-full blur-3xl animate-pulse" style={{ animationDelay: '1s' }} />
-        
-        <div className="relative container mx-auto px-4 py-4 sm:py-6 pt-16 sm:pt-20">
-          <div className="max-w-[1600px] mx-auto">
-            <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 sm:gap-6">
-              {/* Admin Info */}
-              <div className="flex items-center gap-3 sm:gap-4 w-full lg:w-auto">
-                <div className="relative group flex-shrink-0">
-                  <div className="absolute -inset-1 bg-gradient-to-r from-amber-500 via-orange-500 to-red-500 rounded-full blur opacity-40 group-hover:opacity-60 transition duration-500" />
-                  <Avatar className="relative w-12 h-12 sm:w-16 sm:h-16 lg:w-20 lg:h-20 border-4 border-white/20 shadow-2xl">
-                    <AvatarImage src={userData?.avatar || undefined} className="object-cover" />
-                    <AvatarFallback className="text-base sm:text-xl lg:text-2xl font-bold bg-gradient-to-br from-amber-500 to-orange-600 text-white">
-                      {getUserInitials()}
-                    </AvatarFallback>
-                  </Avatar>
-                  <div className="absolute -bottom-1 -right-1 w-5 h-5 sm:w-6 sm:h-6 bg-emerald-500 rounded-full border-2 border-white flex items-center justify-center">
-                    <Crown className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-white" />
-                  </div>
-                </div>
-
-                <div className="text-white min-w-0 flex-1">
-                  <div className="flex items-center gap-2 mb-0.5 sm:mb-1 flex-wrap">
-                    <h1 className="text-lg sm:text-2xl lg:text-3xl font-bold">Панель управления</h1>
-                    <Badge className="bg-gradient-to-r from-amber-500 to-orange-500 border-0 text-white text-[10px] sm:text-xs">
-                      {userData?.role === 'superadmin' ? 'Super Admin' : 'Admin'}
-                    </Badge>
-                  </div>
-                  <p className="text-white/60 text-xs sm:text-sm truncate">
-                    {userData?.email}
-                  </p>
-                </div>
-
-                {/* Mobile quick actions */}
-                <div className="flex gap-1.5 lg:hidden flex-shrink-0">
-                  <Button
-                    variant="outline"
-                    size="icon"
-                    onClick={() => setLocation("/")}
-                    className="bg-white/10 border-white/20 text-white hover:bg-white/20 backdrop-blur-sm h-9 w-9"
-                    aria-label="На сайт"
-                  >
-                    <Home className="w-4 h-4" />
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="icon"
-                    onClick={() => setLocation("/profile")}
-                    className="bg-white/10 border-white/20 text-white hover:bg-white/20 backdrop-blur-sm h-9 w-9"
-                    aria-label="Профиль"
-                  >
-                    <Eye className="w-4 h-4" />
-                  </Button>
-                </div>
-              </div>
-
-              {/* Quick Stats */}
-              <div className="flex flex-wrap gap-2 sm:gap-3">
-                <div className="flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-1.5 sm:py-2 rounded-lg sm:rounded-xl bg-white/10 backdrop-blur-sm border border-white/10">
-                  <Package className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-violet-400" />
-                  <span className="text-white/80 text-xs sm:text-sm">{allProducts.length} товаров</span>
-                </div>
-                <div className="flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-1.5 sm:py-2 rounded-lg sm:rounded-xl bg-white/10 backdrop-blur-sm border border-white/10">
-                  <Users className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-cyan-400" />
-                  <span className="text-white/80 text-xs sm:text-sm">{allUsers.length} польз.</span>
-                </div>
-                {pendingOrders > 0 && (
-                  <div className="flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-1.5 sm:py-2 rounded-lg sm:rounded-xl bg-amber-500/20 backdrop-blur-sm border border-amber-500/30">
-                    <AlertTriangle className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-400" />
-                    <span className="text-amber-300 text-xs sm:text-sm">{pendingOrders} ожидают</span>
-                  </div>
-                )}
-              </div>
-
-              {/* Desktop actions */}
-              <div className="hidden lg:flex gap-2">
-                <Button
-                  variant="outline"
-                  onClick={() => setLocation("/")}
-                  className="bg-white/10 border-white/20 text-white hover:bg-white/20 backdrop-blur-sm"
-                >
-                  <Home className="w-4 h-4 mr-2" />
-                  На сайт
-                </Button>
-                <Button
-                  variant="outline"
-                  onClick={() => setLocation("/profile")}
-                  className="bg-white/10 border-white/20 text-white hover:bg-white/20 backdrop-blur-sm"
-                >
-                  <Eye className="w-4 h-4 mr-2" />
-                  Профиль
-                </Button>
-              </div>
-            </div>
-          </div>
+    <div className="vk-admin min-h-screen bg-background">
+      <header className="container mx-auto px-4 pt-24 pb-5 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-semibold">Панель управления</h1>
+          <p className="mt-1 text-sm text-muted-foreground">{isSuperAdmin ? "Главный администратор" : "Администратор"} · {userData?.email}</p>
         </div>
-        
-        {/* Wave divider */}
-        <div className="absolute bottom-0 left-0 right-0">
-          <svg viewBox="0 0 1440 60" fill="none" xmlns="http://www.w3.org/2000/svg" className="w-full">
-            <path 
-              d="M0 60V30C240 50 480 10 720 30C960 50 1200 10 1440 30V60H0Z" 
-              className="fill-slate-50 dark:fill-slate-950"
-            />
-          </svg>
+        <div className="flex gap-2">
+          <Button variant="outline" onClick={() => setLocation("/")}>На сайт</Button>
+          <Button variant="outline" onClick={() => setLocation("/profile")}>Профиль</Button>
         </div>
-      </div>
+      </header>
 
       {/* Mobile Nav: horizontal scrollable pill tabs (sticky) */}
-      <div className="lg:hidden sticky top-0 z-30 bg-white/95 dark:bg-slate-950/95 backdrop-blur-xl border-b border-border/40 shadow-sm">
+      <div className="lg:hidden sticky top-14 z-30 bg-white/95 dark:bg-slate-950/95 backdrop-blur-xl border-b border-border/40 shadow-sm">
         <div
           ref={mobileNavScrollRef}
           className="flex gap-2 overflow-x-auto px-3 py-2.5 scrollbar-hide"
@@ -1307,7 +1158,7 @@ export default function Admin() {
                 onClick={() => setActiveTab(item.id)}
                 className={`flex-shrink-0 flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-medium transition-all duration-200 ${
                   isActive
-                    ? `bg-gradient-to-r ${item.color} text-white shadow-md`
+                    ? `bg-primary text-primary-foreground`
                     : "bg-muted/70 text-muted-foreground hover:bg-muted"
                 }`}
               >
@@ -1328,14 +1179,14 @@ export default function Admin() {
         </div>
       </div>
 
-      <div className="container mx-auto px-4 -mt-4 relative z-10 pb-12">
+      <div className="container mx-auto px-4 mt-4 relative z-10 pb-12">
         <div className="max-w-[1600px] mx-auto">
           <div className="flex flex-col lg:flex-row gap-6">
             {/* Modern Sidebar Navigation (desktop only) */}
-            <aside className="hidden lg:block w-full lg:w-72 flex-shrink-0">
+            <aside className="hidden lg:block w-full lg:w-[248px] flex-shrink-0">
               <Card className="border-0 shadow-xl bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl sticky top-20 overflow-hidden">
                 <CardHeader className="pb-2">
-                  <CardTitle className="text-sm font-medium text-muted-foreground uppercase tracking-wider">
+                  <CardTitle className="text-sm font-medium text-muted-foreground">
                     Навигация
                   </CardTitle>
                 </CardHeader>
@@ -1348,9 +1199,9 @@ export default function Admin() {
                         <button
                           key={item.id}
                           onClick={() => setActiveTab(item.id)}
-                          className={`w-full flex items-center justify-between gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-all duration-300 group ${
+                          className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-300 group ${
                             isActive
-                              ? `bg-gradient-to-r ${item.color} text-white shadow-lg`
+                              ? `bg-primary text-primary-foreground`
                               : "text-muted-foreground hover:bg-muted/50 hover:text-foreground"
                           }`}
                         >
@@ -1374,19 +1225,6 @@ export default function Admin() {
                   </nav>
                 </CardContent>
                 
-                {/* System Status */}
-                <div className="p-4 border-t border-border/50">
-                  <div className="flex items-center gap-3 p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200/50 dark:border-emerald-800/50">
-                    <div className="relative">
-                      <div className="w-3 h-3 rounded-full bg-emerald-500" />
-                      <div className="absolute inset-0 w-3 h-3 rounded-full bg-emerald-500 animate-ping opacity-50" />
-                    </div>
-                    <div>
-                      <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400">Система работает</p>
-                      <p className="text-[10px] text-emerald-600/70 dark:text-emerald-500/70">Все сервисы активны</p>
-                    </div>
-                  </div>
-                </div>
               </Card>
             </aside>
 
@@ -1394,33 +1232,17 @@ export default function Admin() {
             <main ref={mainContentRef} className="flex-1 min-w-0 space-y-6 scroll-mt-20">
 
             {/* Analytics Section */}
-            {activeTab === "analytics" && (
+            {activeTab === "analytics" && statsError && <div role="alert" className="p-5">
+              Статистика недоступна. <Button variant="outline" onClick={() => reloadStats()}>Повторить</Button>
+              <Button variant="ghost" onClick={() => setAnalyticsPeriod({ mode: "preset", days: 30, from: "", to: "" })}>Сбросить период</Button>
+            </div>}
+            {activeTab === "analytics" && !statsError && loadingStats && <p role="status">Загрузка аналитики…</p>}
+            {activeTab === "analytics" && !statsError && statsData.stats && (
               <div className="space-y-6">
-                {/* Welcome Card */}
-                <Card className="border-0 shadow-xl bg-gradient-to-br from-white/80 to-white/60 dark:from-slate-900/80 dark:to-slate-900/60 backdrop-blur-xl overflow-hidden">
-                  <div className="absolute top-0 right-0 w-64 h-64 bg-gradient-to-br from-blue-500/10 to-indigo-500/5 rounded-full blur-3xl -mr-32 -mt-32" />
-                  <CardContent className="p-6 relative">
-                    <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                      <div>
-                        <h2 className="text-2xl font-bold mb-1">
-                          Добро пожаловать, {userData?.firstName || 'Администратор'}! 👋
-                        </h2>
-                        <p className="text-muted-foreground">
-                          Сегодня {format(new Date(), "d MMMM yyyy", { locale: ru })} • Обзор вашей статистики
-                        </p>
-                      </div>
-                      <div className="flex gap-2">
-                        <Button 
-                          onClick={() => setShowNotificationDialog(true)}
-                          className="bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700"
-                        >
-                          <Bell className="w-4 h-4 mr-2" />
-                          Уведомление
-                        </Button>
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-xl font-semibold">Аналитика</h2>
+                  <Button onClick={() => setShowNotificationDialog(true)}>Уведомление</Button>
+                </div>
 
                 {/* Выбор периода аналитики.
                    Пресеты + произвольный диапазон. */}
@@ -1433,7 +1255,7 @@ export default function Admin() {
                           Период аналитики:{" "}
                           {statsPeriod.from && statsPeriod.to ? (
                             <strong className="text-foreground">
-                              {format(new Date(statsPeriod.from), "dd.MM.yyyy", { locale: ru })} — {format(new Date(statsPeriod.to), "dd.MM.yyyy", { locale: ru })}
+                              {format(new Date(statsPeriod.from + "T00:00:00"), "dd.MM.yyyy", { locale: ru })} — {format(new Date(statsPeriod.to + "T00:00:00"), "dd.MM.yyyy", { locale: ru })}
                             </strong>
                           ) : (
                             <strong className="text-foreground">—</strong>
@@ -1519,15 +1341,14 @@ export default function Admin() {
                 {/* Быстрые показатели за выбранный период. */}
                 <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
                   {[
-                    { label: "Выручка за период", value: `${Number(periodRevenue).toLocaleString("ru-RU")} ₽`, color: "from-emerald-500 to-teal-600" },
-                    { label: "Оплаченных заказов", value: String(periodOrders), color: "from-amber-500 to-orange-600" },
-                    { label: "Регистраций", value: String(periodRegistrations), color: "from-blue-500 to-indigo-600" },
-                    { label: "Входов", value: String(periodLogins), color: "from-cyan-500 to-sky-600" },
-                    { label: "Заявок", value: String(periodContacts), color: "from-fuchsia-500 to-pink-600" },
+                    { label: "Выручка за период", value: `${Number(periodRevenue).toLocaleString("ru-RU")} ₽` },
+                    { label: "Оплаченных заказов", value: String(periodOrders) },
+                    { label: "Регистраций", value: String(periodRegistrations) },
+                    { label: "Входов", value: String(periodLogins) },
+                    { label: "Заявок", value: String(periodContacts) },
                   ].map((m) => (
                     <Card key={m.label} className="border-0 shadow-md">
                       <CardContent className="p-4">
-                        <div className={`w-8 h-1 rounded bg-gradient-to-r ${m.color} mb-2`} />
                         <p className="text-xs text-muted-foreground">{m.label}</p>
                         <p className="text-lg font-bold truncate">{m.value}</p>
                       </CardContent>
@@ -1535,376 +1356,15 @@ export default function Admin() {
                   ))}
                 </div>
 
-                {/* Modern Stats Cards */}
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                  {/* Products Card */}
-                  <Card className="group relative overflow-hidden border-0 shadow-xl bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl hover:shadow-2xl transition-all duration-500">
-                    <div className="absolute top-0 right-0 w-32 h-32 bg-gradient-to-br from-violet-500/20 to-transparent rounded-bl-[100px]" />
-                    <CardContent className="p-6 relative">
-                      <div className="flex items-center justify-between mb-4">
-                        <div className="p-3 rounded-2xl bg-gradient-to-br from-violet-500 to-purple-600 shadow-lg group-hover:scale-110 transition-transform">
-                          <Package className="w-6 h-6 text-white" />
-                        </div>
-                        <Badge variant="outline" className="border-violet-300 text-violet-600 dark:text-violet-400">
-                          <Activity className="w-3 h-3 mr-1" />
-                          Live
-                        </Badge>
-                      </div>
-                      <p className="text-sm font-medium text-muted-foreground mb-1">Товаров</p>
-                      <p className="text-4xl font-bold bg-gradient-to-r from-violet-600 to-purple-600 bg-clip-text text-transparent">
-                        {allProducts.length}
-                      </p>
-                      <p className="text-xs text-muted-foreground mt-2">
-                        {allProducts.filter((p: any) => p.isActive).length} активных
-                      </p>
-                    </CardContent>
-                  </Card>
-
-                  {/* Users Card */}
-                  <Card className="group relative overflow-hidden border-0 shadow-xl bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl hover:shadow-2xl transition-all duration-500">
-                    <div className="absolute top-0 right-0 w-32 h-32 bg-gradient-to-br from-cyan-500/20 to-transparent rounded-bl-[100px]" />
-                    <CardContent className="p-6 relative">
-                      <div className="flex items-center justify-between mb-4">
-                        <div className="p-3 rounded-2xl bg-gradient-to-br from-cyan-500 to-blue-600 shadow-lg group-hover:scale-110 transition-transform">
-                          <Users className="w-6 h-6 text-white" />
-                        </div>
-                        {newUsersThisWeek > 0 && (
-                          <Badge className="bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400 border-0">
-                            <TrendingUp className="w-3 h-3 mr-1" />
-                            +{newUsersThisWeek}
-                          </Badge>
-                        )}
-                      </div>
-                      <p className="text-sm font-medium text-muted-foreground mb-1">Пользователей</p>
-                      <p className="text-4xl font-bold bg-gradient-to-r from-cyan-600 to-blue-600 bg-clip-text text-transparent">
-                        {allUsers.length}
-                      </p>
-                      <p className="text-xs text-muted-foreground mt-2">
-                        {admins.length} администраторов
-                      </p>
-                    </CardContent>
-                  </Card>
-
-                  {/* Orders Card */}
-                  <Card className="group relative overflow-hidden border-0 shadow-xl bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl hover:shadow-2xl transition-all duration-500">
-                    <div className="absolute top-0 right-0 w-32 h-32 bg-gradient-to-br from-amber-500/20 to-transparent rounded-bl-[100px]" />
-                    <CardContent className="p-6 relative">
-                      <div className="flex items-center justify-between mb-4">
-                        <div className="p-3 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-600 shadow-lg group-hover:scale-110 transition-transform">
-                          <ShoppingCart className="w-6 h-6 text-white" />
-                        </div>
-                        {pendingOrders > 0 && (
-                          <Badge className="bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400 border-0 animate-pulse">
-                            <Clock className="w-3 h-3 mr-1" />
-                            {pendingOrders}
-                          </Badge>
-                        )}
-                      </div>
-                      <p className="text-sm font-medium text-muted-foreground mb-1">Заказов</p>
-                      <p className="text-4xl font-bold bg-gradient-to-r from-amber-600 to-orange-600 bg-clip-text text-transparent">
-                        {allOrders.length}
-                      </p>
-                      <p className="text-xs text-muted-foreground mt-2">
-                        {allOrders.filter((o: any) => o.paymentStatus === 'paid' || o.paymentStatus === 'delivered').length} оплаченных
-                      </p>
-                    </CardContent>
-                  </Card>
-
-                  {/* Revenue Card */}
-                  <Card className="group relative overflow-hidden border-0 shadow-xl bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl hover:shadow-2xl transition-all duration-500">
-                    <div className="absolute top-0 right-0 w-32 h-32 bg-gradient-to-br from-emerald-500/20 to-transparent rounded-bl-[100px]" />
-                    <CardContent className="p-6 relative">
-                      <div className="flex items-center justify-between mb-4">
-                        <div className="p-3 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-600 shadow-lg group-hover:scale-110 transition-transform">
-                          <DollarSign className="w-6 h-6 text-white" />
-                        </div>
-                        <Badge className="bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400 border-0">
-                          RUB
-                        </Badge>
-                      </div>
-                      <p className="text-sm font-medium text-muted-foreground mb-1">Выручка</p>
-                      <p className="text-3xl font-bold bg-gradient-to-r from-emerald-600 to-teal-600 bg-clip-text text-transparent">
-                        {Number(totalRevenue).toLocaleString('ru-RU')} ₽
-                      </p>
-                      <p className="text-xs text-muted-foreground mt-2">
-                        Всего за период
-                      </p>
-                    </CardContent>
-                  </Card>
+                <div className="flex flex-wrap gap-x-6 gap-y-2 border-y py-4 text-sm">
+                  <span className="text-muted-foreground">За всё время</span>
+                  <span>Выручка · {Number(totalRevenue).toLocaleString("ru-RU")} ₽</span>
+                  <span>Заказы · {stats.totalOrders}</span>
+                  <span>Пользователи · {stats.totalUsers}</span>
+                  <span>Активные товары · {stats.activeProducts}</span>
                 </div>
 
-                {/* User Activity Chart - Clean Modern Design */}
-                {userActivityByDay && userActivityByDay.length > 0 && (() => {
-                  const totalRegistrations = userActivityByDay.reduce((sum: number, day: any) => sum + (day.registrations || 0), 0);
-                  const totalLogins = userActivityByDay.reduce((sum: number, day: any) => sum + (day.logins || 0), 0);
-                  const todayReg = userActivityByDay[userActivityByDay.length - 1]?.registrations || 0;
-                  const todayLogins = userActivityByDay[userActivityByDay.length - 1]?.logins || 0;
-                  const avgReg = Math.round(totalRegistrations / userActivityByDay.length);
-                  const avgLogins = Math.round(totalLogins / userActivityByDay.length);
-
-                  return (
-                    <Card className="border-0 shadow-xl bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl overflow-hidden">
-                      <div className="h-1 bg-gradient-to-r from-blue-500 via-indigo-500 to-emerald-500" />
-
-                      {/* Header */}
-                      <div className="px-4 sm:px-6 pt-5 pb-4 border-b border-border/40">
-                        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
-                          <div className="flex items-center gap-3 min-w-0">
-                            <div className="p-2.5 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 shadow-md flex-shrink-0">
-                              <BarChart3 className="w-5 h-5 text-white" />
-                            </div>
-                            <div className="min-w-0">
-                              <h2 className="text-lg sm:text-xl font-bold tracking-tight truncate">
-                                Активность пользователей
-                              </h2>
-                              <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
-                                Динамика за последние 30 дней
-                              </p>
-                            </div>
-                          </div>
-
-                          {/* Legend (totals) */}
-                          <div className="flex flex-wrap gap-2 sm:gap-3 sm:flex-shrink-0">
-                            <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/30 border border-blue-100 dark:border-blue-900/40">
-                              <span className="w-2 h-2 rounded-full bg-blue-500 flex-shrink-0" />
-                              <span className="text-xs text-muted-foreground">Регистрации</span>
-                              <span className="text-sm font-bold text-blue-600 dark:text-blue-400 tabular-nums">
-                                {totalRegistrations}
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-100 dark:border-emerald-900/40">
-                              <span className="w-2 h-2 rounded-full bg-emerald-500 flex-shrink-0" />
-                              <span className="text-xs text-muted-foreground">Входы</span>
-                              <span className="text-sm font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
-                                {totalLogins}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Chart */}
-                      <div className="px-2 sm:px-4 py-4 sm:py-6">
-                        <ChartContainer
-                          config={{
-                            registrations: { label: "Регистрации", color: "#3B82F6" },
-                            logins: { label: "Входы", color: "#10B981" },
-                          }}
-                          className="h-[260px] sm:h-[320px] w-full"
-                        >
-                          <AreaChart
-                            data={userActivityByDay}
-                            margin={{ top: 12, right: 12, left: 0, bottom: 0 }}
-                          >
-                            <defs>
-                              <linearGradient id="gradientRegistrations" x1="0" y1="0" x2="0" y2="1">
-                                <stop offset="0%" stopColor="#3B82F6" stopOpacity={0.3} />
-                                <stop offset="100%" stopColor="#3B82F6" stopOpacity={0} />
-                              </linearGradient>
-                              <linearGradient id="gradientLogins" x1="0" y1="0" x2="0" y2="1">
-                                <stop offset="0%" stopColor="#10B981" stopOpacity={0.3} />
-                                <stop offset="100%" stopColor="#10B981" stopOpacity={0} />
-                              </linearGradient>
-                            </defs>
-                            <CartesianGrid
-                              strokeDasharray="3 3"
-                              vertical={false}
-                              stroke="hsl(var(--border))"
-                              strokeOpacity={0.5}
-                            />
-                            <XAxis
-                              dataKey="date"
-                              tickLine={false}
-                              axisLine={false}
-                              tickMargin={10}
-                              tickFormatter={(value) => format(new Date(value), "dd.MM", { locale: ru })}
-                              style={{ fontSize: 11, fill: "hsl(var(--muted-foreground))" }}
-                              interval="preserveStartEnd"
-                              minTickGap={24}
-                            />
-                            <YAxis
-                              tickLine={false}
-                              axisLine={false}
-                              tickMargin={8}
-                              style={{ fontSize: 11, fill: "hsl(var(--muted-foreground))" }}
-                              width={36}
-                              allowDecimals={false}
-                            />
-                            <ChartTooltip
-                              cursor={{ stroke: "hsl(var(--border))", strokeWidth: 1, strokeDasharray: "3 3" }}
-                              content={
-                                <ChartTooltipContent
-                                  labelFormatter={(value) => format(new Date(value), "dd MMMM yyyy", { locale: ru })}
-                                />
-                              }
-                            />
-                            <Area
-                              dataKey="registrations"
-                              type="monotone"
-                              fill="url(#gradientRegistrations)"
-                              stroke="#3B82F6"
-                              strokeWidth={2}
-                              dot={false}
-                              activeDot={{ r: 5, strokeWidth: 2, fill: "#3B82F6", stroke: "#fff" }}
-                              animationDuration={800}
-                            />
-                            <Area
-                              dataKey="logins"
-                              type="monotone"
-                              fill="url(#gradientLogins)"
-                              stroke="#10B981"
-                              strokeWidth={2}
-                              dot={false}
-                              activeDot={{ r: 5, strokeWidth: 2, fill: "#10B981", stroke: "#fff" }}
-                              animationDuration={800}
-                              animationBegin={150}
-                            />
-                          </AreaChart>
-                        </ChartContainer>
-                      </div>
-
-                      {/* Bottom Stats */}
-                      <div className="px-4 sm:px-6 pb-5 pt-2 border-t border-border/40">
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4">
-                          <div className="p-3 rounded-xl bg-blue-50/60 dark:bg-blue-950/20 border border-blue-100/70 dark:border-blue-900/30">
-                            <p className="text-[10px] sm:text-xs font-medium text-muted-foreground uppercase tracking-wider mb-1">Сегодня</p>
-                            <p className="text-xl sm:text-2xl font-bold tabular-nums">{todayReg}</p>
-                            <p className="text-[11px] text-blue-600 dark:text-blue-400 mt-0.5">регистраций</p>
-                          </div>
-                          <div className="p-3 rounded-xl bg-emerald-50/60 dark:bg-emerald-950/20 border border-emerald-100/70 dark:border-emerald-900/30">
-                            <p className="text-[10px] sm:text-xs font-medium text-muted-foreground uppercase tracking-wider mb-1">Сегодня</p>
-                            <p className="text-xl sm:text-2xl font-bold tabular-nums">{todayLogins}</p>
-                            <p className="text-[11px] text-emerald-600 dark:text-emerald-400 mt-0.5">входов</p>
-                          </div>
-                          <div className="p-3 rounded-xl bg-muted/50 border border-border/60">
-                            <p className="text-[10px] sm:text-xs font-medium text-muted-foreground uppercase tracking-wider mb-1">В среднем</p>
-                            <p className="text-xl sm:text-2xl font-bold tabular-nums">{avgReg}</p>
-                            <p className="text-[11px] text-muted-foreground mt-0.5">регистраций/день</p>
-                          </div>
-                          <div className="p-3 rounded-xl bg-muted/50 border border-border/60">
-                            <p className="text-[10px] sm:text-xs font-medium text-muted-foreground uppercase tracking-wider mb-1">В среднем</p>
-                            <p className="text-xl sm:text-2xl font-bold tabular-nums">{avgLogins}</p>
-                            <p className="text-[11px] text-muted-foreground mt-0.5">входов/день</p>
-                          </div>
-                        </div>
-                      </div>
-                    </Card>
-                  );
-                })()}
-
-            {/* Выручка и заказы по дням (period-based) */}
-            {activityByDay.length > 0 && (
-              <div className="grid lg:grid-cols-2 gap-4">
-                <Card className="border-0 shadow-xl overflow-hidden bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl">
-                  <CardHeader className="pb-3 px-4 sm:px-6 pt-4 sm:pt-5">
-                    <div className="flex items-center gap-3">
-                      <div className="p-2 rounded-lg bg-gradient-to-br from-emerald-500 to-teal-600 shadow-md flex-shrink-0">
-                        <DollarSign className="w-5 h-5 text-white" />
-                      </div>
-                      <div className="min-w-0">
-                        <CardTitle className="text-sm sm:text-base truncate">Выручка по дням</CardTitle>
-                        <CardDescription className="text-xs">Сумма оплаченных заказов</CardDescription>
-                      </div>
-                    </div>
-                  </CardHeader>
-                  <CardContent className="px-2 sm:px-4 pb-4">
-                    <ChartContainer
-                      config={{
-                        revenue: { label: "Выручка, ₽", color: "#10B981" },
-                      }}
-                      className="h-[220px] sm:h-[260px] w-full"
-                    >
-                      <AreaChart data={activityByDay} margin={{ top: 10, right: 10, left: 0, bottom: 10 }}>
-                        <defs>
-                          <linearGradient id="gradientRevenue" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="0%" stopColor="#10B981" stopOpacity={0.45} />
-                            <stop offset="100%" stopColor="#10B981" stopOpacity={0} />
-                          </linearGradient>
-                        </defs>
-                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(148,163,184,0.15)" />
-                        <XAxis
-                          dataKey="date"
-                          tickLine={false}
-                          axisLine={false}
-                          tickFormatter={(v) => format(new Date(v), "dd.MM", { locale: ru })}
-                          style={{ fontSize: 11 }}
-                          interval="preserveStartEnd"
-                        />
-                        <YAxis
-                          tickLine={false}
-                          axisLine={false}
-                          style={{ fontSize: 11 }}
-                          tickFormatter={(v) => (v >= 1000 ? `${Math.round(v / 1000)}k` : String(v))}
-                          width={42}
-                        />
-                        <ChartTooltip
-                          content={
-                            <ChartTooltipContent
-                              labelFormatter={(v) => format(new Date(v), "dd MMM yyyy", { locale: ru })}
-                              formatter={(value) => [`${Number(value).toLocaleString("ru-RU")} ₽`, "Выручка"]}
-                            />
-                          }
-                        />
-                        <Area
-                          dataKey="revenue"
-                          type="monotone"
-                          stroke="#10B981"
-                          strokeWidth={2.5}
-                          fill="url(#gradientRevenue)"
-                          dot={false}
-                          activeDot={{ r: 5 }}
-                        />
-                      </AreaChart>
-                    </ChartContainer>
-                  </CardContent>
-                </Card>
-
-                <Card className="border-0 shadow-xl overflow-hidden bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl">
-                  <CardHeader className="pb-3 px-4 sm:px-6 pt-4 sm:pt-5">
-                    <div className="flex items-center gap-3">
-                      <div className="p-2 rounded-lg bg-gradient-to-br from-amber-500 to-orange-600 shadow-md flex-shrink-0">
-                        <ShoppingCart className="w-5 h-5 text-white" />
-                      </div>
-                      <div className="min-w-0">
-                        <CardTitle className="text-sm sm:text-base truncate">Заказы и заявки по дням</CardTitle>
-                        <CardDescription className="text-xs truncate">Количество заказов и обращений</CardDescription>
-                      </div>
-                    </div>
-                  </CardHeader>
-                  <CardContent className="px-2 sm:px-4 pb-4">
-                    <ChartContainer
-                      config={{
-                        orders: { label: "Заказы", color: "#F59E0B" },
-                        contacts: { label: "Заявки", color: "#8B5CF6" },
-                      }}
-                      className="h-[220px] sm:h-[260px] w-full"
-                    >
-                      <BarChart data={activityByDay} margin={{ top: 10, right: 10, left: 0, bottom: 10 }}>
-                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(148,163,184,0.15)" />
-                        <XAxis
-                          dataKey="date"
-                          tickLine={false}
-                          axisLine={false}
-                          tickFormatter={(v) => format(new Date(v), "dd.MM", { locale: ru })}
-                          style={{ fontSize: 11 }}
-                          interval="preserveStartEnd"
-                        />
-                        <YAxis tickLine={false} axisLine={false} style={{ fontSize: 11 }} width={30} allowDecimals={false} />
-                        <ChartTooltip
-                          content={
-                            <ChartTooltipContent
-                              labelFormatter={(v) => format(new Date(v), "dd MMM yyyy", { locale: ru })}
-                            />
-                          }
-                        />
-                        <Bar dataKey="orders" fill="#F59E0B" radius={[4, 4, 0, 0]} />
-                        <Bar dataKey="contacts" fill="#8B5CF6" radius={[4, 4, 0, 0]} />
-                      </BarChart>
-                    </ChartContainer>
-                  </CardContent>
-                </Card>
-              </div>
-            )}
+                {activityByDay.length > 0 && <DeferredCharts days={activityByDay} />}
 
             {/* Топ товаров по выручке. */}
             {topProducts.length > 0 && (
@@ -1921,7 +1381,7 @@ export default function Admin() {
                   </div>
                 </CardHeader>
                 <CardContent>
-                  <Table>
+                  <Table className="vk-table">
                     <TableHeader>
                       <TableRow>
                         <TableHead>#</TableHead>
@@ -1933,10 +1393,10 @@ export default function Admin() {
                     <TableBody>
                       {topProducts.map((p, idx) => (
                         <TableRow key={p.productId}>
-                          <TableCell className="font-mono text-xs text-muted-foreground">{idx + 1}</TableCell>
-                          <TableCell className="font-medium">{p.name || p.productId}</TableCell>
-                          <TableCell className="text-right">{p.count}</TableCell>
-                          <TableCell className="text-right font-semibold text-emerald-600 dark:text-emerald-400">
+                          <TableCell data-label="Позиция" className="font-mono text-xs text-muted-foreground">{idx + 1}</TableCell>
+                          <TableCell data-label="Товар" className="font-medium">{p.name || p.productId}</TableCell>
+                          <TableCell data-label="Заказов" className="text-right">{p.count}</TableCell>
+                          <TableCell data-label="Выручка" className="text-right font-semibold text-emerald-600 dark:text-emerald-400">
                             {Number(p.revenue).toLocaleString("ru-RU")} ₽
                           </TableCell>
                         </TableRow>
@@ -1975,9 +1435,9 @@ export default function Admin() {
               </CardHeader>
               <CardContent>
 
-                {allOrders.length > 0 ? (
+                {stats.recentOrders?.length > 0 ? (
                   <div className="space-y-3">
-                    {allOrders.slice(0, 5).map((order: any, index: number) => (
+                    {stats.recentOrders.map((order: any, index: number) => (
                       <div 
                         key={order.id}
                         className="group relative flex items-center gap-4 p-4 rounded-xl bg-gradient-to-r from-muted/30 to-transparent border border-border/50 hover:border-primary/30 hover:bg-muted/50 transition-all duration-300"
@@ -2531,7 +1991,7 @@ export default function Admin() {
                   <CardContent>
                 <div className="overflow-x-auto -mx-4 sm:mx-0">
                   <div className="inline-block min-w-full align-middle px-4 sm:px-0">
-                    <Table>
+                    <Table className="vk-table">
                       <TableHeader>
                         <TableRow>
                           <TableHead className="w-8 sm:w-12">
@@ -2558,7 +2018,7 @@ export default function Admin() {
                   <TableBody>
                     {products.map((product: any) => (
                       <TableRow key={product.id}>
-                        <TableCell>
+                        <TableCell data-label="Выбрать">
                           <Checkbox
                             checked={selectedProducts.has(product.id)}
                             onCheckedChange={() => {
@@ -2572,7 +2032,7 @@ export default function Admin() {
                             }}
                           />
                         </TableCell>
-                        <TableCell className="font-medium text-xs sm:text-sm">
+                        <TableCell data-label="Товар" className="font-medium text-xs sm:text-sm">
                           <div className="flex items-center gap-2">
                             {product.imageUrl && (
                               <img 
@@ -2588,15 +2048,15 @@ export default function Admin() {
                             </div>
                           </div>
                         </TableCell>
-                        <TableCell className="text-xs sm:text-sm hidden sm:table-cell">{product.sku}</TableCell>
-                        <TableCell className="text-xs sm:text-sm hidden lg:table-cell">
+                        <TableCell data-label="Артикул" className="text-xs sm:text-sm hidden sm:table-cell">{product.sku}</TableCell>
+                        <TableCell data-label="Категория" className="text-xs sm:text-sm hidden lg:table-cell">
                           {product.category ? (
                             <Badge variant="outline" className="text-xs">{product.category}</Badge>
                           ) : (
                             <span className="text-muted-foreground">—</span>
                           )}
                         </TableCell>
-                        <TableCell className="text-xs sm:text-sm">
+                        <TableCell data-label="Цена" className="text-xs sm:text-sm">
                           {editingProductId === product.id ? (
                             <div className="flex flex-col sm:flex-row items-start sm:items-center gap-2">
                               <Input
@@ -2647,7 +2107,7 @@ export default function Admin() {
                             </div>
                           )}
                         </TableCell>
-                        <TableCell className="text-xs sm:text-sm hidden md:table-cell">
+                        <TableCell data-label="Склад" className="text-xs sm:text-sm hidden md:table-cell">
                           {editingProductId === product.id ? (
                             <Input
                               type="number"
@@ -2675,7 +2135,7 @@ export default function Admin() {
                             </div>
                           )}
                         </TableCell>
-                        <TableCell className="text-xs sm:text-sm hidden md:table-cell">
+                        <TableCell data-label="Статус" className="text-xs sm:text-sm hidden md:table-cell">
                           <div className="flex items-center gap-2">
                             <Badge variant={product.isActive ? "default" : "secondary"} className="text-xs">
                               {product.isActive ? "Активен" : "Скрыт"}
@@ -2692,7 +2152,7 @@ export default function Admin() {
                             </Button>
                           </div>
                         </TableCell>
-                        <TableCell className="text-xs sm:text-sm">
+                        <TableCell data-label="Действия" className="text-xs sm:text-sm">
                           <div className="flex gap-1">
                             <Button
                               size="sm"
@@ -3204,7 +2664,7 @@ export default function Admin() {
                         <div>
                           <CardTitle className="text-xl">Управление пользователями</CardTitle>
                           <CardDescription>
-                            Всего: {allUsers.length} | Показано: {users.length}
+                            {userPage.ready && <>Найдено пользователей · {userPage.total}</>}
                           </CardDescription>
                         </div>
                       </div>
@@ -3220,7 +2680,7 @@ export default function Admin() {
                     </div>
                   </CardHeader>
               <CardContent>
-                <Table>
+                <Table className="vk-table">
                   <TableHeader>
                     <TableRow>
                       <TableHead>Email</TableHead>
@@ -3234,9 +2694,9 @@ export default function Admin() {
                   <TableBody>
                     {users.map((user: any) => (
                       <TableRow key={user.id}>
-                        <TableCell>{user.email}</TableCell>
-                        <TableCell>{user.firstName || user.lastName ? `${user.firstName || ""} ${user.lastName || ""}` : "-"}</TableCell>
-                        <TableCell>
+                        <TableCell data-label="Почта">{user.email}</TableCell>
+                        <TableCell data-label="Имя">{user.firstName || user.lastName ? `${user.firstName || ""} ${user.lastName || ""}` : "-"}</TableCell>
+                        <TableCell data-label="Роль">
                           {isSuperAdmin ? (
                             <Select
                               value={user.role}
@@ -3246,25 +2706,25 @@ export default function Admin() {
                                 <SelectValue />
                               </SelectTrigger>
                               <SelectContent>
-                                <SelectItem value="user">User</SelectItem>
-                                <SelectItem value="moderator">Moderator</SelectItem>
-                                <SelectItem value="admin">Admin</SelectItem>
-                                <SelectItem value="superadmin">Superadmin</SelectItem>
+                                <SelectItem value="user">Пользователь</SelectItem>
+                                <SelectItem value="moderator">Модератор</SelectItem>
+                                <SelectItem value="admin">Администратор</SelectItem>
+                                <SelectItem value="superadmin">Главный администратор</SelectItem>
                               </SelectContent>
                             </Select>
                           ) : (
                             <Badge>{user.role}</Badge>
                           )}
                         </TableCell>
-                        <TableCell>
+                        <TableCell data-label="Статус">
                           {user.isBlocked ? (
                             <Badge variant="destructive">Заблокирован</Badge>
                           ) : (
                             <Badge variant="default">Активен</Badge>
                           )}
                         </TableCell>
-                        <TableCell>{format(new Date(user.createdAt), "dd.MM.yyyy", { locale: ru })}</TableCell>
-                        <TableCell>
+                        <TableCell data-label="Регистрация">{format(new Date(user.createdAt), "dd.MM.yyyy", { locale: ru })}</TableCell>
+                        <TableCell data-label="Действия">
                           <div className="flex gap-2">
                             <Button
                               size="sm"
@@ -3303,6 +2763,7 @@ export default function Admin() {
                     ))}
                   </TableBody>
                 </Table>
+                {userPage.controls}
               </CardContent>
             </Card>
               </div>
@@ -3365,9 +2826,9 @@ export default function Admin() {
                                   <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
-                                  <SelectItem value="admin">Admin</SelectItem>
-                                  <SelectItem value="moderator">Moderator</SelectItem>
-                                  <SelectItem value="superadmin">Superadmin</SelectItem>
+                                  <SelectItem value="admin">Администратор</SelectItem>
+                                  <SelectItem value="moderator">Модератор</SelectItem>
+                                  <SelectItem value="superadmin">Главный администратор</SelectItem>
                                 </SelectContent>
                               </Select>
                             </div>
@@ -3394,7 +2855,7 @@ export default function Admin() {
                 </div>
               </CardHeader>
               <CardContent>
-                <Table>
+                <Table className="vk-table">
                   <TableHeader>
                     <TableRow>
                       <TableHead>Email</TableHead>
@@ -3407,15 +2868,15 @@ export default function Admin() {
                   <TableBody>
                     {admins.map((admin: any) => (
                       <TableRow key={admin.id}>
-                        <TableCell>{admin.email}</TableCell>
-                        <TableCell>{admin.firstName || admin.lastName ? `${admin.firstName || ""} ${admin.lastName || ""}` : "-"}</TableCell>
-                        <TableCell>
+                        <TableCell data-label="Почта">{admin.email}</TableCell>
+                        <TableCell data-label="Имя">{admin.firstName || admin.lastName ? `${admin.firstName || ""} ${admin.lastName || ""}` : "-"}</TableCell>
+                        <TableCell data-label="Роль">
                           <Badge variant={admin.role === "superadmin" ? "default" : "secondary"}>
                             {admin.role}
                           </Badge>
                         </TableCell>
-                        <TableCell>{format(new Date(admin.createdAt), "dd.MM.yyyy HH:mm", { locale: ru })}</TableCell>
-                        <TableCell className="text-right">
+                        <TableCell data-label="Создан">{format(new Date(admin.createdAt), "dd.MM.yyyy HH:mm", { locale: ru })}</TableCell>
+                        <TableCell data-label="Детали" className="text-right">
                           <Button
                             size="sm"
                             variant="ghost"
@@ -3451,7 +2912,7 @@ export default function Admin() {
                         <div>
                           <CardTitle className="text-xl">Управление заказами</CardTitle>
                           <CardDescription>
-                            Всего: {allOrders.length} | Показано: {orders.length} | Ожидают: {pendingOrders}
+                            {orderPage.ready && <>Найдено · {orderPage.total} | Ожидают · {orderPage.data.pending}</>}
                           </CardDescription>
                         </div>
                       </div>
@@ -3465,7 +2926,7 @@ export default function Admin() {
                             onChange={(e) => setOrderSearchTerm(e.target.value)}
                           />
                         </div>
-                        {allOrders.length > 0 && (
+                        {orderPage.ready && !orderSearchTerm && orderPage.total > 0 && (
                           <AlertDialog>
                             <AlertDialogTrigger asChild>
                               <Button 
@@ -3484,7 +2945,7 @@ export default function Admin() {
                                   Вы уверены, что хотите удалить все заказы? Это действие нельзя отменить.
                                   <br />
                                   <span className="font-semibold text-destructive mt-2 block">
-                                    Будет удалено заказов: {allOrders.length}
+                                    Будет удалено заказов: {orderPage.total}
                                   </span>
                                 </AlertDialogDescription>
                               </AlertDialogHeader>
@@ -3505,7 +2966,7 @@ export default function Admin() {
                     </div>
                   </CardHeader>
               <CardContent>
-                <Table>
+                <Table className="vk-table">
                   <TableHeader>
                     <TableRow>
                       <TableHead>ID</TableHead>
@@ -3520,11 +2981,11 @@ export default function Admin() {
                   <TableBody>
                     {orders.map((order: any) => (
                       <TableRow key={order.id}>
-                        <TableCell className="font-mono text-sm">{order.id.slice(0, 8)}</TableCell>
-                        <TableCell>{order.customerName || order.customerEmail}</TableCell>
-                        <TableCell>{order.productId}</TableCell>
-                        <TableCell>{order.finalAmount} ₽</TableCell>
-                        <TableCell>
+                        <TableCell data-label="Номер" className="font-mono text-sm">{order.id}</TableCell>
+                        <TableCell data-label="Клиент">{order.customerName || order.customerEmail}</TableCell>
+                        <TableCell data-label="Товар">{order.productId}</TableCell>
+                        <TableCell data-label="Сумма">{order.finalAmount} ₽</TableCell>
+                        <TableCell data-label="Статус">
                           <Select
                             value={order.paymentStatus}
                             onValueChange={(status) => updateOrderStatus.mutate({ id: order.id, status })}
@@ -3542,8 +3003,8 @@ export default function Admin() {
                             </SelectContent>
                           </Select>
                         </TableCell>
-                        <TableCell>{format(new Date(order.createdAt), "dd.MM.yyyy", { locale: ru })}</TableCell>
-                        <TableCell>
+                        <TableCell data-label="Дата">{format(new Date(order.createdAt), "dd.MM.yyyy", { locale: ru })}</TableCell>
+                        <TableCell data-label="Действия">
                           <Button 
                             size="sm" 
                             variant="outline"
@@ -3556,6 +3017,7 @@ export default function Admin() {
                     ))}
                   </TableBody>
                 </Table>
+                {orderPage.controls}
               </CardContent>
             </Card>
 
@@ -3712,82 +3174,16 @@ export default function Admin() {
                       </div>
                       <div>
                         <CardTitle className="text-xl">Заявки с сайта</CardTitle>
-                        <CardDescription>Просмотр и управление контактными заявками ({contactSubmissions.length})</CardDescription>
+                        <CardDescription>Обращения клиентов и статус уведомления менеджера</CardDescription>
                       </div>
                     </div>
                   </CardHeader>
               <CardContent>
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Имя</TableHead>
-                      <TableHead>Email</TableHead>
-                      <TableHead>Телефон</TableHead>
-                      <TableHead>Компания</TableHead>
-                      <TableHead>Сообщение</TableHead>
-                      <TableHead>Файлы</TableHead>
-                      <TableHead>Дата</TableHead>
-                      <TableHead>Действия</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {contactSubmissions.map((contact: any) => (
-                      <TableRow key={contact.id}>
-                        <TableCell>{contact.name}</TableCell>
-                        <TableCell>{contact.email}</TableCell>
-                        <TableCell>{contact.phone}</TableCell>
-                        <TableCell>{contact.company}</TableCell>
-                        <TableCell className="max-w-xs truncate">{contact.message}</TableCell>
-                        <TableCell>
-                          {contact.fileCount > 0 ? (
-                            <Badge variant="secondary">{contact.fileCount} файл(ов)</Badge>
-                          ) : (
-                            <span className="text-muted-foreground text-sm">Нет файлов</span>
-                          )}
-                        </TableCell>
-                        <TableCell>{format(new Date(contact.createdAt), "dd.MM.yyyy", { locale: ru })}</TableCell>
-                        <TableCell>
-                          <div className="flex gap-2">
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={async () => {
-                                setLoadingContactDetails(true);
-                                try {
-                                  const res = await fetch(`/api/admin/contacts/${contact.id}`, {
-                                    
-                                  });
-                                  if (!res.ok) throw new Error("Failed to fetch contact details");
-                                  const data = await res.json();
-                                  setSelectedContact(data.proposal);
-                                  setContactFiles(data.files || []);
-                                } catch (error) {
-                                  toast({ title: "Ошибка", description: "Не удалось загрузить детали заявки", variant: "destructive" });
-                                } finally {
-                                  setLoadingContactDetails(false);
-                                }
-                              }}
-                            >
-                              <Eye className="w-4 h-4 mr-1" />
-                              Просмотр
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="destructive"
-                              onClick={() => {
-                                if (confirm("Удалить заявку?")) {
-                                  deleteContact.mutate(contact.id);
-                                }
-                              }}
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </Button>
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+                {contactsError ? <div role="alert">Не удалось загрузить заявки. <Button onClick={() => refreshContacts()}>Повторить</Button></div>
+                  : loadingContacts ? <p role="status">Загрузка заявок…</p>
+                  : <ContactList contacts={contactSubmissions} page={contactPage} hasMore={!!contactSubmissionsData?.hasMore}
+                      setPage={setContactPage} onOpen={openContact} busy={loadingContactDetails}
+                      onDelete={id => { if (confirm("Удалить заявку?")) deleteContact.mutate(id); }} />}
               </CardContent>
             </Card>
 
@@ -3965,7 +3361,7 @@ export default function Admin() {
                 </div>
               </CardHeader>
               <CardContent>
-                <Table>
+                <Table className="vk-table">
                   <TableHeader>
                     <TableRow>
                       <TableHead>Код</TableHead>
@@ -3979,12 +3375,12 @@ export default function Admin() {
                   <TableBody>
                     {promoCodes.map((promo: any) => (
                       <TableRow key={promo.id}>
-                        <TableCell className="font-mono font-semibold">{promo.code}</TableCell>
-                        <TableCell>{promo.discountPercent}%</TableCell>
-                        <TableCell>
+                        <TableCell data-label="Код" className="font-mono font-semibold">{promo.code}</TableCell>
+                        <TableCell data-label="Скидка">{promo.discountPercent}%</TableCell>
+                        <TableCell data-label="Истекает">
                           {promo.expiresAt ? format(new Date(promo.expiresAt), "dd.MM.yyyy", { locale: ru }) : "Без срока"}
                         </TableCell>
-                        <TableCell>
+                        <TableCell data-label="Статус">
                           <Button
                             size="sm"
                             variant={promo.isActive ? "default" : "secondary"}
@@ -3995,8 +3391,8 @@ export default function Admin() {
                             {promo.isActive ? "Активен" : "Неактивен"}
                           </Button>
                         </TableCell>
-                        <TableCell>{format(new Date(promo.createdAt), "dd.MM.yyyy", { locale: ru })}</TableCell>
-                        <TableCell>
+                        <TableCell data-label="Создан">{format(new Date(promo.createdAt), "dd.MM.yyyy", { locale: ru })}</TableCell>
+                        <TableCell data-label="Действия">
                           <Button
                             size="sm"
                             variant="destructive"
@@ -4039,7 +3435,7 @@ export default function Admin() {
                   <CardContent>
                     <AccessManager
                       settings={(settingsData?.settings as any[]) || []}
-                      registeredUsers={allUsers.length}
+                      registeredUsers={stats.totalUsers ?? 0}
                     />
                   </CardContent>
                 </Card>
@@ -5150,3 +4546,29 @@ export default function Admin() {
   );
 }
 
+const AnalyticsCharts = lazy(() => import("@/components/admin/analytics-charts"));
+
+function DeferredCharts({ days }: { days: ActivityDay[] }) {
+  const section = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    if (!section.current || !("IntersectionObserver" in window)) {
+      setVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) {
+        setVisible(true);
+        observer.disconnect();
+      }
+    }, { rootMargin: "160px" });
+    observer.observe(section.current);
+    return () => observer.disconnect();
+  }, []);
+  const placeholder = <div role="status" className="min-h-[700px] text-sm text-muted-foreground">Загрузка графиков…</div>;
+  return (
+    <div ref={section}>
+      {visible ? <Suspense fallback={placeholder}><AnalyticsCharts days={days} /></Suspense> : placeholder}
+    </div>
+  );
+}

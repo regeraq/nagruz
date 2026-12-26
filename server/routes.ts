@@ -1,3 +1,7 @@
+import { drainContactMail } from "./services/contactMail";
+import { MAX_CONTACT_BYTES, MAX_CONTACT_FILES } from "@shared/schema";
+import { loadAnalytics } from "./services/analytics";
+import { readFileSync, existsSync } from "node:fs";
 import type { Express } from "express";
 import express from "express";
 import { createServer, type Server } from "http";
@@ -38,8 +42,6 @@ import {
   enforceSiteAccess,
   getSiteAccessState,
   invalidateSiteAccessCache,
-  DEFAULT_PRIVATE_NOTICE,
-  SITE_ACCESS_KEYS,
 } from "./siteAccess";
 import { INDEXABLE_PATHS, SITE_URL } from "@shared/page-meta";
 import { randomBytes } from "crypto";
@@ -52,7 +54,6 @@ import { logger } from "./services/logger";
 // Unified email service (Yandex Postbox / Resend / noop — via EMAIL_PROVIDER env)
 import {
   sendEmail,
-  sendEmailWithAttachment,
   getEmailProviderStatus,
 } from "./services/email";
 
@@ -128,8 +129,7 @@ function redactUsers<T>(users: T[]): (T | null)[] {
 }
 
 // Constants
-const MAX_FILE_SIZE_MB = 10;
-const MAX_FILE_SIZE_BYTES = MAX_FILE_SIZE_MB * 1024 * 1024;
+const MAX_FILE_SIZE_MB = MAX_CONTACT_BYTES / (1024 * 1024);
 const ALLOWED_MIME_TYPES = [
   'application/pdf',
   'application/msword',
@@ -172,7 +172,14 @@ function parseAdvantagesFromDb(raw: unknown): Array<{ title: string; description
 }
 
 
+function listParams(query: Record<string, unknown>) {
+  const page = Math.max(1, Math.min(1_000_000, Math.trunc(Number(query.page)) || 1));
+  const search = typeof query.q === "string" ? query.q.trim().slice(0, 200).replace(/[\\%_]/g, "\\$&") : "";
+  return { page, search };
+}
+
 export async function registerRoutes(app: Express): Promise<Server> {
+  setInterval(drainContactMail, 30_000).unref();
   /**
    * Health check для nginx, PM2 и внешнего мониторинга доступности.
    *
@@ -181,12 +188,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
    * балансировщика и для системы мониторинга, что инстанс не готов.
    * Никаких сведений о конфигурации не раскрывает.
    */
+  const revision = existsSync("dist/revision.txt") ? readFileSync("dist/revision.txt", "utf8").trim() : undefined;
   app.get("/api/health", async (_req, res) => {
     const started = Date.now();
     try {
       await pool.query("SELECT 1");
       res.status(200).json({
         status: "ok",
+        revision,
         uptime: Math.floor(process.uptime()),
         db: { status: "ok", latencyMs: Date.now() - started },
       });
@@ -200,7 +209,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // CSRF token endpoint
-  app.get("/api/csrf-token", (req, res) => {
+  app.get("/api/csrf-token", (_req, res) => {
     const token = res.locals.csrfToken;
     if (token) {
       res.json({ token });
@@ -310,7 +319,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         fileUploadValue === "1";
       
       // If file upload is disabled, reject file data
-      if (!isFileUploadEnabled && (validatedData.fileData || validatedData.fileName)) {
+      if (!isFileUploadEnabled && (validatedData.fileData || validatedData.fileName || validatedData.files?.length)) {
         res.status(400).json({
           success: false,
           message: "Загрузка файлов временно отключена",
@@ -325,8 +334,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (isFileUploadEnabled) {
         // New format: multiple files
         if (validatedData.files && Array.isArray(validatedData.files) && validatedData.files.length > 0) {
-          const MAX_TOTAL_SIZE_MB = 50; // 50MB total limit
-          const MAX_FILES = 20; // Maximum number of files (DoS protection)
+          const MAX_TOTAL_SIZE_MB = MAX_CONTACT_BYTES / (1024 * 1024);
+          const MAX_FILES = MAX_CONTACT_FILES;
           let totalSizeBytes = 0;
           
           // SECURITY: Limit number of files to prevent DoS
@@ -477,7 +486,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
           }
           
           const dataUrlMatch = validatedData.fileData.match(/^data:([^;]+);base64,(.+)$/);
-          const base64Data = dataUrlMatch ? dataUrlMatch[2] : validatedData.fileData;
           const declaredMimeType = dataUrlMatch ? dataUrlMatch[1] : null;
           
           // FIXED: Accurate file size calculation
@@ -529,20 +537,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
         fileName: null, // Don't save in old fields
         fileData: null, // Don't save in old fields
       };
-      const submission = await storage.createContactSubmission(submissionData);
-
-      // COMPLIANCE (152-ФЗ): фиксируем согласие, а не только проверяем флаг —
-      // иначе доказать факт согласия по заявке нечем.
-      storage
-        .createPersonalDataConsent({
-          userId,
-          consentType: "contact",
-          isConsented: true,
-          consentText: PERSONAL_DATA_CONSENT_TEXT,
-          ipAddress: getClientIp(req),
-          userAgent: req.headers["user-agent"] || undefined,
-        })
-        .catch((err) => console.error("Failed to record contact consent:", err));
+      const submission = await storage.createContactSubmission(submissionData, {
+        userId, consentText: PERSONAL_DATA_CONSENT_TEXT, ipAddress: getClientIp(req),
+        userAgent: req.headers["user-agent"],
+      });
 
       // Save files to new table if provided
       let filesFailed = false;
@@ -564,15 +562,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
             
             logger.logFileOperation("upload", {
               proposalId: submission.id,
-              fileName: file.fileName,
               fileSize: file.fileSize,
               mimeType: file.mimeType,
             }, userId);
             
-            console.log(`📎 [Contact] File saved to new table: ${file.fileName} for proposal ${submission.id}`);
           }
         } catch (fileError) {
-          console.error("❌ [Contact] Error saving files to new table:", fileError);
+          console.error("[contact] Ошибка записи вложения", submission.id);
           // Заявку не откатываем — текст обращения важнее вложений. Но клиент
           // должен узнать, что файлы не приняты, иначе он будет уверен, что мы
           // их получили.
@@ -580,225 +576,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
       }
       
-      // FIXED: XSS protection - escape all user input with beautiful HTML template
-      const ownerEmailHtml = `
-        <!DOCTYPE html>
-        <html>
-        <head>
-          <meta charset="UTF-8">
-          <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        </head>
-        <body style="margin: 0; padding: 0; font-family: Arial, sans-serif; background-color: #f5f5f5;">
-          <div style="max-width: 600px; margin: 20px auto; background-color: #ffffff; border-radius: 8px; overflow: hidden; box-shadow: 0 2px 4px rgba(0,0,0,0.1);">
-            <!-- Header -->
-            <div style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); padding: 30px; text-align: center;">
-              <h1 style="color: #ffffff; margin: 0; font-size: 24px; font-weight: bold;">📧 Новое коммерческое предложение</h1>
-            </div>
-            
-            <!-- Content -->
-            <div style="padding: 30px;">
-              <!-- ID заявки -->
-              <div style="background: #f8f9fa; padding: 15px; border-radius: 5px; margin-bottom: 20px; border-left: 4px solid #667eea;">
-                <p style="margin: 0; color: #666; font-size: 12px; text-transform: uppercase; letter-spacing: 1px;">ID заявки</p>
-                <p style="margin: 5px 0 0 0; font-size: 18px; font-weight: bold; color: #333; font-family: monospace;">${escapeHtml(submission.id)}</p>
-              </div>
-              
-              <!-- Контактная информация -->
-              <h3 style="color: #333; margin-top: 25px; margin-bottom: 15px; font-size: 18px; border-bottom: 2px solid #e0e0e0; padding-bottom: 10px;">👤 Контактная информация</h3>
-              <table style="width: 100%; border-collapse: collapse; margin-bottom: 20px;">
-                <tr>
-                  <td style="padding: 10px; border-bottom: 1px solid #e0e0e0; color: #666; width: 150px;"><strong>Имя:</strong></td>
-                  <td style="padding: 10px; border-bottom: 1px solid #e0e0e0; color: #333;">${escapeHtml(validatedData.name)}</td>
-                </tr>
-                <tr>
-                  <td style="padding: 10px; border-bottom: 1px solid #e0e0e0; color: #666;"><strong>Email:</strong></td>
-                  <td style="padding: 10px; border-bottom: 1px solid #e0e0e0; color: #333;">
-                    <a href="mailto:${escapeHtml(validatedData.email)}" style="color: #667eea; text-decoration: none;">${escapeHtml(validatedData.email)}</a>
-                  </td>
-                </tr>
-                <tr>
-                  <td style="padding: 10px; border-bottom: 1px solid #e0e0e0; color: #666;"><strong>Телефон:</strong></td>
-                  <td style="padding: 10px; border-bottom: 1px solid #e0e0e0; color: #333;">
-                    <a href="tel:${escapeHtml(validatedData.phone)}" style="color: #667eea; text-decoration: none;">${escapeHtml(validatedData.phone)}</a>
-                  </td>
-                </tr>
-                <tr>
-                  <td style="padding: 10px; border-bottom: 1px solid #e0e0e0; color: #666;"><strong>Компания:</strong></td>
-                  <td style="padding: 10px; border-bottom: 1px solid #e0e0e0; color: #333;">${escapeHtml(validatedData.company || 'Не указана')}</td>
-                </tr>
-              </table>
-              
-              <!-- Сообщение -->
-              <h3 style="color: #333; margin-top: 25px; margin-bottom: 15px; font-size: 18px; border-bottom: 2px solid #e0e0e0; padding-bottom: 10px;">💬 Сообщение</h3>
-              <div style="background: #f8f9fa; padding: 15px; border-radius: 5px; margin-bottom: 20px; line-height: 1.6; color: #333;">
-                ${escapeHtml(validatedData.message).replace(/\n/g, '<br>')}
-              </div>
-              
-              ${filesToProcess.length > 0 ? `
-              <!-- Файлы -->
-              <div style="background: #fff3cd; padding: 15px; border-radius: 5px; border-left: 4px solid #ffc107; margin-bottom: 20px;">
-                <p style="margin: 0 0 10px 0; color: #856404;">
-                  <strong>📎 Прикрепленные файлы (${filesToProcess.length}):</strong>
-                </p>
-                <ul style="margin: 0; padding-left: 20px; color: #856404;">
-                  ${filesToProcess.map(file => `
-                    <li style="margin: 5px 0; font-size: 12px;">
-                      ${escapeHtml(file.fileName)} (${(file.fileSize / 1024 / 1024).toFixed(2)} МБ)
-                    </li>
-                  `).join('')}
-                </ul>
-                <p style="margin: 10px 0 0 0; font-size: 12px; color: #856404;">Файлы прикреплены к письму</p>
-              </div>
-              ` : ''}
-              
-              <!-- Footer -->
-              <div style="margin-top: 30px; padding-top: 20px; border-top: 1px solid #e0e0e0; text-align: center; color: #999; font-size: 12px;">
-                <p style="margin: 0;">Это автоматическое уведомление с сайта</p>
-                <p style="margin: 5px 0 0 0;">Дата получения: ${new Date().toLocaleString('ru-RU', { dateStyle: 'long', timeStyle: 'short' })}</p>
-              </div>
-            </div>
-          </div>
-        </body>
-        </html>
-      `;
-
-      // Prepare email with attachment if file exists.
-      // `from` is omitted - services/email.ts picks MAIL_FROM_NAME/MAIL_FROM_EMAIL from env.
-      const emailData: {
-        to: string;
-        subject: string;
-        html: string;
-        reply_to: string;
-        attachments?: Array<{ filename: string; content: string }>;
-      } = {
-        to: OWNER_EMAIL,
-        subject: `Новое коммерческое предложение (ID: ${submission.id}) от ${escapeHtml(validatedData.name)}`,
-        html: ownerEmailHtml,
-        reply_to: validatedData.email || OWNER_EMAIL, // Reply to sender's email
-      };
-
-      // Add attachments if files exist and file upload is enabled
-      if (isFileUploadEnabled && filesToProcess.length > 0) {
-        try {
-          emailData.attachments = [];
-          let totalSizeKB = 0;
-          
-          for (const file of filesToProcess) {
-            // Extract base64 data (Resend expects pure base64 string without data URL prefix)
-            let base64Data: string;
-            
-            if (file.fileData.includes(',')) {
-              // Remove data:type;base64, prefix
-              base64Data = file.fileData.split(',')[1];
-            } else {
-              // Already base64 without prefix
-              base64Data = file.fileData;
-            }
-            
-            // Validate base64
-            if (!base64Data || base64Data.length === 0) {
-              console.warn(`⚠️ [Contact] Empty base64 data for file: ${file.fileName}`);
-              continue;
-            }
-            
-            emailData.attachments.push({
-              filename: file.fileName,
-              content: base64Data, // Pure base64 string for Resend
-            });
-            
-            const sizeKB = Math.round(base64Data.length / 1024);
-            totalSizeKB += sizeKB;
-            
-            console.log("📎 [Contact] Adding attachment:", { 
-              filename: file.fileName, 
-              size: base64Data.length,
-              sizeKB,
-              sizeMB: `${(sizeKB / 1024).toFixed(2)} MB`,
-              note: sizeKB > 5000 ? "⚠️ Large file - may cause timeout" : "✓ File size OK"
-            });
-          }
-          
-          // Warn if total size is very large
-          if (totalSizeKB > 10000) {
-            console.warn(`⚠️ [Contact] Very large total attachment size (${(totalSizeKB / 1024).toFixed(2)} MB). Consider compressing files.`);
-          }
-          
-          console.log(`📎 [Contact] Total attachments: ${emailData.attachments.length}, total size: ${(totalSizeKB / 1024).toFixed(2)} MB`);
-        } catch (attachmentError: any) {
-          console.error("❌ [Contact] Error processing attachments:", attachmentError);
-          console.error("   Will send email without attachments");
-          // Continue without attachments if there's an error
-          emailData.attachments = undefined;
-        }
-      }
-
-      // Send email asynchronously (don't block response) - send immediately
-      console.log("📧 [Contact] Sending commercial proposal email to:", OWNER_EMAIL);
-      sendEmailWithAttachment(emailData)
-          .then(result => {
-            if (result.success) {
-              console.log("✅ [Contact] Commercial proposal email sent successfully", {
-                id: (result.data as { id?: string } | undefined)?.id,
-                hasAttachment: !!(emailData.attachments && emailData.attachments.length > 0)
-              });
-            } else {
-              const isTimeout = result.error?.includes("Timeout") || result.error?.includes("timeout");
-              const isNetworkError = result.error?.includes("Network error") || result.error?.includes("connection reset");
-              console.error("❌ [Contact] Failed to send commercial proposal email:", {
-                error: result.error,
-                data: result.data,
-                isTimeout,
-                isNetworkError
-              });
-              
-              // Fallback: try sending without attachment if attachment failed (timeout or network error)
-              if (emailData.attachments && emailData.attachments.length > 0) {
-                if (isTimeout) {
-                  console.log("🔄 [Contact] Timeout detected - attempting to send email without attachment as fallback");
-                } else if (isNetworkError) {
-                  console.log("🔄 [Contact] Network error detected - attempting to send email without attachment as fallback");
-                } else {
-                  console.log("🔄 [Contact] Attempting to send email without attachment as fallback");
-                }
-                sendEmail(emailData.to, emailData.subject, emailData.html)
-                  .then(fallbackResult => {
-                    if (fallbackResult.success) {
-                      console.log("✅ [Contact] Fallback email sent successfully (without attachment)");
-                    } else {
-                      console.error("❌ [Contact] Fallback email also failed:", fallbackResult.error);
-                    }
-                  })
-                  .catch(fallbackErr => {
-                    console.error("❌ [Contact] Fallback email error:", fallbackErr);
-                  });
-              }
-            }
-          })
-          .catch(err => {
-            console.error("❌ [Contact] Error sending commercial proposal email:", err);
-            
-            // Fallback on catch as well (timeout, network errors, etc.)
-            if (emailData.attachments && emailData.attachments.length > 0) {
-              console.log("🔄 [Contact] Attempting fallback after catch error (likely timeout)");
-              sendEmail(emailData.to, emailData.subject, emailData.html)
-                .then(fallbackResult => {
-                  if (fallbackResult.success) {
-                    console.log("✅ [Contact] Fallback email sent successfully (without attachment)");
-                  } else {
-                    console.error("❌ [Contact] Fallback email also failed:", fallbackResult.error);
-                  }
-                })
-                .catch(fallbackErr => {
-                  console.error("❌ [Contact] Fallback email error:", fallbackErr);
-                });
-            }
-          });
+      // Already queued in the submission transaction. Expedite once files are ready.
+      void pool.query("UPDATE contact_submissions SET mail_next_at=now() WHERE id=$1 AND mail_status='pending'", [submission.id])
+        .then(drainContactMail).catch(() => console.error("[contact] Не удалось ускорить уведомление", submission.id));
       
       res.status(201).json({
         success: true,
         message: filesFailed
-          ? "Заявка принята, но приложенные файлы сохранить не удалось — пришлите их ответом на письмо."
-          : "Спасибо за вашу заявку! Мы свяжемся с вами в ближайшее время.",
+          ? "Заявка принята, но не все файлы сохранены. Свяжитесь с менеджером."
+          : "Заявка принята. Мы свяжемся с вами в ближайшее время.",
         submissionId: submission.id,
         filesFailed,
       });
@@ -821,7 +607,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   // SECURITY: заявки содержат ПДн (ФИО, e-mail, телефон, текст обращения).
   // Доступ только для администраторов — раньше endpoint был публичным.
-  app.get("/api/contact", requireAdmin, rateLimiters.general, async (req, res) => {
+  app.get("/api/contact", requireAdmin, rateLimiters.general, async (_req, res) => {
     try {
       const submissions = await storage.getContactSubmissions();
       res.json(submissions);
@@ -989,7 +775,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Admin: Get all products (including inactive)
-  app.get("/api/admin/products", requireAdmin, async (req, res) => {
+  app.get("/api/admin/products", requireAdmin, async (_req, res) => {
     try {
       const products = await storage.getProducts();
       const parsedProducts = products.map((p: any) => {
@@ -1254,6 +1040,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // данным БД — из запроса берутся только товар, количество и контакты.
       const result = await storage.createOrder({
         userId,
+        consent: { userId, consentText: PERSONAL_DATA_CONSENT_TEXT, ipAddress: getClientIp(req),
+          userAgent: req.headers["user-agent"] },
         productId: validatedData.productId,
         quantity: validatedData.quantity,
         paymentMethod: validatedData.paymentMethod,
@@ -1285,18 +1073,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const product = result.product;
       const updatedProduct = result.product;
 
-      // COMPLIANCE (152-ФЗ): согласие при заказе фиксируем так же, как при
-      // регистрации — иначе доказать его нечем.
-      storage
-        .createPersonalDataConsent({
-          userId,
-          consentType: "order",
-          isConsented: true,
-          consentText: PERSONAL_DATA_CONSENT_TEXT,
-          ipAddress: getClientIp(req),
-          userAgent: req.headers["user-agent"] || undefined,
-        })
-        .catch((err) => console.error("Failed to record order consent:", err));
 
       // Clear cache after order to show updated stock
       cache.delete('products');
@@ -1480,7 +1256,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Admin: Get all orders (must be BEFORE /api/orders/:id)
   app.get("/api/admin/orders", requireAdmin, async (req, res) => {
     try {
-
+      if (req.query.page !== undefined) {
+        const { page, search } = listParams(req.query);
+        return void res.json({ success: true, ...await storage.getOrdersPage(page, search) });
+      }
       const orders = await storage.getAllOrders();
       res.json({ success: true, orders });
     } catch (error) {
@@ -2016,7 +1795,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const MAX_PROPOSALS = 100;
       
       // Get all contact submissions where user has files
-      const { fileService } = await import("./services/files");
       const { commercialProposalFiles } = await import("@shared/schema");
       const { db } = await import("./db");
       const { eq } = await import("drizzle-orm");
@@ -2618,7 +2396,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           };
 
           const statusMessage = statusMessages[paymentStatus] || paymentStatus;
-          const notification = await storage.sendNotificationToUser(order.userId, {
+          await storage.sendNotificationToUser(order.userId, {
             title: "Статус заказа изменен",
             message: `Статус вашего заказа #${order.id.slice(0, 8)} изменен на: ${statusMessage}`,
             type: paymentStatus === "cancelled" ? "error" : paymentStatus === "delivered" ? "success" : "info",
@@ -2955,189 +2733,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Admin: Get admin dashboard stats
   app.get("/api/admin/stats", requireAdmin, async (req, res) => {
     try {
-      // ---------- Период ----------
-      // Поддерживаем три варианта:
-      //   ?days=30               — быстрый выбор пресета (1/7/30/90/365)
-      //   ?from=YYYY-MM-DD&to=.. — произвольный диапазон
-      //   без параметров         — 30 последних дней
-      // ВАЖНО: ограничиваем days сверху (≤ 730), чтобы админ не забил API.
-      const parseDate = (v: unknown): Date | null => {
-        if (typeof v !== "string" || !v) return null;
-        const d = new Date(v);
-        return isNaN(d.getTime()) ? null : d;
-      };
-
-      const now = new Date();
-      const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
-
-      let to = parseDate(req.query.to) || endOfToday;
-      let from = parseDate(req.query.from);
-      if (from) {
-        from.setHours(0, 0, 0, 0);
-      } else {
-        const rawDays = Number(req.query.days);
-        const days = Number.isFinite(rawDays) && rawDays > 0 ? Math.min(Math.trunc(rawDays), 730) : 30;
-        from = new Date(to);
-        from.setDate(from.getDate() - (days - 1));
-        from.setHours(0, 0, 0, 0);
-      }
-      if (from > to) {
-        const tmp = from;
-        from = to;
-        to = tmp;
-      }
-      const totalDays = Math.min(
-        730,
-        Math.max(1, Math.round((to.getTime() - from.getTime()) / 86_400_000) + 1),
-      );
-
-      const [orders, contacts, allUsers, promoCodes, allProducts] = await Promise.all([
-        storage.getAllOrders().catch(() => []),
-        storage.getContactSubmissions().catch(() => []),
-        storage.getAllUsers().catch(() => []),
-        storage.getPromoCodes().catch(() => []),
-        storage.getProducts().catch(() => []),
-      ]);
-
-      const usersArray = Array.isArray(allUsers) ? allUsers : [];
-      const ordersArray = Array.isArray(orders) ? orders : [];
-      const contactsArray = Array.isArray(contacts) ? contacts : [];
-      const promosArray = Array.isArray(promoCodes) ? promoCodes : [];
-      const productsArray = Array.isArray(allProducts) ? allProducts : [];
-
-      const toDateKey = (d: Date) => d.toISOString().slice(0, 10);
-      const isoFrom = toDateKey(from);
-      const isoTo = toDateKey(to);
-      const inRange = (raw: unknown): string | null => {
-        if (!raw) return null;
-        try {
-          const d = new Date(raw as any);
-          if (isNaN(d.getTime())) return null;
-          const key = toDateKey(d);
-          if (key < isoFrom || key > isoTo) return null;
-          return key;
-        } catch {
-          return null;
-        }
-      };
-
-      // ---------- Агрегация по дням ----------
-      const daily: Record<string, {
-        date: string;
-        registrations: number;
-        logins: number;
-        orders: number;
-        revenue: number;
-        contacts: number;
-      }> = {};
-      for (let i = 0; i < totalDays; i++) {
-        const d = new Date(from);
-        d.setDate(d.getDate() + i);
-        const key = toDateKey(d);
-        daily[key] = { date: key, registrations: 0, logins: 0, orders: 0, revenue: 0, contacts: 0 };
-      }
-
-      const toMoney = (v: unknown): number => {
-        if (v == null) return 0;
-        const parsed = typeof v === "string"
-          ? parseFloat(v.replace(/[^\d.-]/g, ""))
-          : parseFloat(String(v));
-        return Number.isFinite(parsed) ? parsed : 0;
-      };
-
-      for (const u of usersArray) {
-        if (!u) continue;
-        const regKey = inRange(u.createdAt);
-        if (regKey && daily[regKey]) daily[regKey].registrations += 1;
-        const loginKey = inRange(u.lastLoginAt);
-        if (loginKey && daily[loginKey]) daily[loginKey].logins += 1;
-      }
-
-      let revenueTotal = 0;
-      let ordersPaid = 0;
-      const productSales: Record<string, { productId: string; name: string; count: number; revenue: number }> = {};
-      for (const rawOrder of ordersArray) {
-        if (!rawOrder) continue;
-        const o = rawOrder as Record<string, any>;
-        const key = inRange(o.createdAt);
-        if (!key || !daily[key]) continue;
-        daily[key].orders += 1;
-        const status = String(o.paymentStatus || "").toLowerCase();
-        if (status === "paid" || status === "completed" || status === "delivered") {
-          const amount = toMoney(o.finalAmount ?? o.amount);
-          daily[key].revenue += amount;
-          revenueTotal += amount;
-          ordersPaid += 1;
-          const pid = String(o.productId || o.productSku || o.productName || "unknown");
-          const existing = productSales[pid];
-          if (existing) {
-            existing.count += 1;
-            existing.revenue += amount;
-          } else {
-            productSales[pid] = {
-              productId: pid,
-              name: String(o.productName || o.productTitle || pid),
-              count: 1,
-              revenue: amount,
-            };
-          }
-        }
-      }
-
-      for (const c of contactsArray) {
-        if (!c) continue;
-        const key = inRange(c.createdAt);
-        if (key && daily[key]) daily[key].contacts += 1;
-      }
-
-      const daysArray = Object.values(daily);
-      const topProducts = Object.values(productSales)
-        .sort((a, b) => b.revenue - a.revenue || b.count - a.count)
-        .slice(0, 10);
-
-      // ---------- Глобальные показатели (не зависят от периода) ----------
-      const totalRevenueAllTime = ordersArray
-        .filter((o: any) => {
-          const s = String(o?.paymentStatus || "").toLowerCase();
-          return s === "paid" || s === "completed" || s === "delivered";
-        })
-        .reduce((sum: number, o: any) => sum + toMoney(o?.finalAmount ?? o?.amount), 0);
-
-      const activeProducts = productsArray.filter((p: any) => p && p.isActive !== false).length;
-      const outOfStock = productsArray.filter((p: any) => p && Number(p.stock ?? 0) <= 0).length;
-
-      res.json({
-        success: true,
-        period: { from: isoFrom, to: isoTo, days: totalDays },
-        stats: {
-          // legacy-поля, которые читает старый фронт:
-          totalUsers: usersArray.length,
-          totalOrders: ordersArray.length,
-          totalContacts: contactsArray.length,
-          pendingOrders: ordersArray.filter((o: any) => o && String(o.paymentStatus).toLowerCase() === "pending").length,
-          completedOrders: ordersArray.filter((o: any) => {
-            const s = String(o?.paymentStatus || "").toLowerCase();
-            return s === "paid" || s === "completed" || s === "delivered";
-          }).length,
-          totalRevenue: totalRevenueAllTime,
-          activePromoCodes: promosArray.filter((p: any) => p && p.isActive && (!p.expiresAt || new Date(p.expiresAt) > new Date())).length,
-          userActivityByDay: daysArray.map(d => ({ date: d.date, registrations: d.registrations, logins: d.logins })),
-
-          // новые поля — агрегаты по выбранному периоду:
-          activityByDay: daysArray,
-          periodRevenue: revenueTotal,
-          periodOrders: ordersPaid,
-          periodRegistrations: daysArray.reduce((s, d) => s + d.registrations, 0),
-          periodLogins: daysArray.reduce((s, d) => s + d.logins, 0),
-          periodContacts: daysArray.reduce((s, d) => s + d.contacts, 0),
-          topProducts,
-
-          // общие показатели каталога
-          totalProducts: productsArray.length,
-          activeProducts,
-          outOfStockProducts: outOfStock,
-        },
-      });
+      const report = await loadAnalytics(req.query);
+      if (!report) return void res.status(400).json({ success: false, message: "Выберите корректный период до 730 дней" });
+      res.json({ success: true, ...report });
     } catch (error) {
       console.error("Error fetching stats:", error);
       res.status(500).json({ success: false, message: "Failed to fetch stats" });
@@ -3206,6 +2804,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // ADMIN: Get All Users
   app.get("/api/admin/users", requireAdmin, async (req, res) => {
     try {
+      if (req.query.page !== undefined) {
+        const { page, search } = listParams(req.query);
+        return void res.json({ success: true, ...await storage.getUsersPage(page, search) });
+      }
       const users = await storage.getAllUsers();
       res.json({ success: true, users: redactUsers(users) });
     } catch (error) {
@@ -3484,22 +3086,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // ADMIN: Get Contact Submissions
   app.get("/api/admin/contacts", requireAdmin, async (req, res) => {
     try {
-
-      const contacts = await storage.getContactSubmissions();
-      
-      // Get file counts for each contact
-      const { commercialProposalService } = await import("./services/commercial");
-      const contactsWithFiles = await Promise.all(
-        contacts.map(async (contact) => {
-          const { files } = await commercialProposalService.getProposalWithFiles(contact.id);
-          return {
-            ...contact,
-            fileCount: files.length,
-          };
-        })
-      );
-
-      res.json({ success: true, contacts: contactsWithFiles });
+      const { page } = listParams(req.query);
+      const size = 25;
+      const { rows } = await pool.query(`
+        SELECT c.id,c.name,c.phone,c.email,c.company,c.message,c.created_at AS "createdAt",
+          c.mail_status AS "mailStatus",c.mail_attempts AS "mailAttempts",c.mail_next_at AS "mailNextAt",
+          (SELECT count(*)::int FROM commercial_proposal_files f WHERE f.proposal_id=c.id) AS "fileCount"
+        FROM contact_submissions c ORDER BY c.created_at DESC,c.id DESC LIMIT $1 OFFSET $2`,
+        [size+1,(page-1)*size]);
+      res.json({ success: true, contacts: rows.slice(0,size), hasMore: rows.length > size });
     } catch (error) {
       console.error("Get contacts error:", error);
       res.status(500).json({ success: false, message: "Failed to get contacts" });
@@ -3553,7 +3148,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // ADMIN: Get Promo Codes
-  app.get("/api/admin/promocodes", requireAdmin, async (req, res) => {
+  app.get("/api/admin/promocodes", requireAdmin, async (_req, res) => {
     try {
       const promoCodes = await storage.getPromoCodes();
       res.json({ success: true, promoCodes });
@@ -3629,7 +3224,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // PUBLIC: Get Site Settings (for displaying contact info)
-  app.get("/api/settings", rateLimiters.general, async (req, res) => {
+  app.get("/api/settings", rateLimiters.general, async (_req, res) => {
     try {
       const settings = await storage.getSiteSettings();
       // Публичные ключи — всё, что должно быть видно пользователям на сайте:
@@ -3664,7 +3259,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // ADMIN: Get Site Settings
-  app.get("/api/admin/settings", requireAdmin, async (req, res) => {
+  app.get("/api/admin/settings", requireAdmin, async (_req, res) => {
     try {
 
       const settings = await storage.getSiteSettings();
@@ -3723,7 +3318,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // PUBLIC: Get Site Content (for displaying dynamic content)
-  app.get("/api/content", rateLimiters.general, async (req, res) => {
+  app.get("/api/content", rateLimiters.general, async (_req, res) => {
     try {
       const content = await storage.getAllSiteContent();
       // Return only active content
@@ -3736,7 +3331,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // ADMIN: Get Site Content
-  app.get("/api/admin/content", requireAdmin, async (req, res) => {
+  app.get("/api/admin/content", requireAdmin, async (_req, res) => {
     try {
 
       const content = await storage.getAllSiteContent();
@@ -3819,7 +3414,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // PUBLIC: Get Site Contacts (active only) — используется страницей «Контакты» и футером
-  app.get("/api/site-contacts", rateLimiters.general, async (req, res) => {
+  app.get("/api/site-contacts", rateLimiters.general, async (_req, res) => {
     try {
       const all = await storage.getAllSiteContacts();
       const active = (all || []).filter((c: any) => c?.isActive !== false);
@@ -3831,7 +3426,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // ADMIN: Get Site Contacts
-  app.get("/api/admin/site-contacts", requireAdmin, async (req, res) => {
+  app.get("/api/admin/site-contacts", requireAdmin, async (_req, res) => {
     try {
 
       const contacts = await storage.getAllSiteContacts();
@@ -3880,7 +3475,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // ADMIN: Get Cookie Settings
-  app.get("/api/admin/cookie-settings", requireAdmin, async (req, res) => {
+  app.get("/api/admin/cookie-settings", requireAdmin, async (_req, res) => {
     try {
 
       const settings = await storage.getCookieSettings();
@@ -3904,7 +3499,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // PUBLIC: Get Cookie Settings (for banner)
-  app.get("/api/cookie-settings", async (req, res) => {
+  app.get("/api/cookie-settings", async (_req, res) => {
     try {
       const settings = await storage.getCookieSettings();
       res.json({ success: true, settings });
@@ -3915,7 +3510,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // ADMIN: Get Database Size Information
-  app.get("/api/admin/database/size", requireAdmin, async (req, res) => {
+  app.get("/api/admin/database/size", requireAdmin, async (_req, res) => {
     let client: any = null;
     try {
       // Check if pool is available

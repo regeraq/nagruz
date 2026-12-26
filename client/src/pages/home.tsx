@@ -1,8 +1,11 @@
-import { useState, useEffect, useRef, useMemo } from "react";
-import { useCounter } from "@/hooks/use-counter";
+import { useCurrentUser } from "@/hooks/useCurrentUser";
+import { useCatalog } from "@/hooks/useCatalog";
+import { MAX_CONTACT_BYTES, MAX_CONTACT_FILES } from "@shared/schema";
+import { useState, useEffect, useMemo } from "react";
+import { LoadStack } from "@/components/load-stack";
 import { 
-  Zap, Shield, Gauge, Thermometer, Cable, FileCheck, 
-  Factory, Battery, Cpu, CheckCircle2, Download, ArrowRight,
+  Zap, Shield, Gauge, Cable, FileCheck,
+  Factory, Battery, Cpu, CheckCircle2, ArrowRight,
   Phone, Mail, MapPin, Upload, X, Loader2, Send, ArrowUp, ShoppingCart
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
@@ -12,13 +15,11 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Separator } from "@/components/ui/separator";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Navigation } from "@/components/navigation";
 import { PowerGauge } from "@/components/power-gauge";
-import { useRealtimeValidation, ValidationIcon, ValidationMessage, validationRules } from "@/components/form-validation";
 import {
   insertContactSubmissionSchema,
   type InsertContactSubmission,
@@ -132,143 +133,55 @@ export default function Home() {
   const [consentDataProcessing, setConsentDataProcessing] = useState(false);
 
   // === PRODUCTS AND IMAGES STATE ===
-  const [products, setProducts] = useState<Product[]>([]);
-  const [productImages, setProductImages] = useState<string[]>([]);
-  const [isLoadingProducts, setIsLoadingProducts] = useState(true);
-  const [isLoadingImages, setIsLoadingImages] = useState(true);
+  const { data: products = [], isLoading: isLoadingProducts, isError: catalogFailed, refetch: reloadCatalog } = useCatalog();
+  const { data: gallery, isLoading: isLoadingImages } = useQuery({
+    queryKey: ["/api/products", selectedDevice, "images"],
+    enabled: products.some(product => product.id === selectedDevice),
+    staleTime: 60_000,
+    queryFn: async ({ signal }) => {
+      const response = await fetch(`/api/products/${encodeURIComponent(selectedDevice)}/images`, { signal });
+      if (!response.ok) throw new Error("Галерея недоступна");
+      return (await response.json()).images ?? [];
+    },
+  });
 
-  // Load products on mount
-  useEffect(() => {
-    setIsLoadingProducts(true);
-    fetch('/api/products')
-      .then(res => res.json())
-      .then(data => {
-        const arr = Array.isArray(data) ? data : (data.products || data.data || []);
-        setProducts(arr);
-      })
-      .catch(err => console.error('Products error:', err))
-      .finally(() => setIsLoadingProducts(false));
-  }, []);
-
-  // Load images when device changes - simple and reliable approach
-  useEffect(() => {
-    if (!selectedDevice) {
-      setProductImages([]);
-      setIsLoadingImages(false);
-      return;
-    }
-    
-    setIsLoadingImages(true);
-    
-    // Helper to extract and validate images from any source
-    const extractValidImages = (imagesData: any): string[] => {
-      let images: string[] = [];
-      
-      if (!imagesData) return [];
-      
-      // Handle string (JSON or single URL)
-      if (typeof imagesData === 'string') {
-        const trimmed = imagesData.trim();
-        if (trimmed.startsWith('[')) {
-          try {
-            const parsed = JSON.parse(trimmed);
-            images = Array.isArray(parsed) ? parsed : [parsed];
-          } catch {
-            images = trimmed ? [trimmed] : [];
-          }
-        } else if (trimmed) {
-          images = [trimmed];
-        }
-      } else if (Array.isArray(imagesData)) {
-        images = imagesData;
-      }
-      
-      // Filter valid URLs
-      return images.filter((img: any) => {
-        if (!img || typeof img !== 'string') return false;
-        const s = img.trim();
-        return s.length > 0 && (s.startsWith('http') || s.startsWith('data:') || s.startsWith('/'));
-      }).map((img: string) => img.trim());
-    };
-    
-    // Try to get images from multiple sources
-    const loadImages = async () => {
-      let finalImages: string[] = [];
-      
-      // Source 1: Dedicated images endpoint
-      try {
-        const res = await fetch(`/api/products/${selectedDevice}/images?_t=${Date.now()}`);
-        if (res.ok) {
-          const data = await res.json();
-          
-          if (data.images) {
-            finalImages = extractValidImages(data.images);
-          }
-          
-          if (finalImages.length > 0) {
-            return finalImages;
-          }
-        }
-      } catch (err) {
-        console.warn('[Gallery] API fetch error:', err);
-      }
-      
-      // Source 2: Current products state
-      const product = products.find(p => p.id === selectedDevice);
-      if (product) {
-        
-        // Get images array
-        finalImages = extractValidImages(product.images);
-        
-        // Add imageUrl if exists and not already in array
-        if (product.imageUrl) {
-          const mainImg = typeof product.imageUrl === 'string' ? product.imageUrl.trim() : '';
-          if (mainImg && (mainImg.startsWith('http') || mainImg.startsWith('data:') || mainImg.startsWith('/')) && !finalImages.includes(mainImg)) {
-            finalImages.unshift(mainImg);
-          }
-        }
-        
-        if (finalImages.length > 0) {
-          return finalImages;
-        }
-      }
-      
-      // Source 3: Fetch single product directly
-      try {
-        const res = await fetch(`/api/products/${selectedDevice}?_t=${Date.now()}`);
-        if (res.ok) {
-          const product = await res.json();
-          
-          finalImages = extractValidImages(product.images);
-          
-          if (product.imageUrl) {
-            const mainImg = typeof product.imageUrl === 'string' ? product.imageUrl.trim() : '';
-            if (mainImg && (mainImg.startsWith('http') || mainImg.startsWith('data:') || mainImg.startsWith('/')) && !finalImages.includes(mainImg)) {
-              finalImages.unshift(mainImg);
-            }
-          }
-          
-          if (finalImages.length > 0) {
-            return finalImages;
-          }
-        }
-      } catch (err) {
-        console.warn('[Gallery] Single product fetch error:', err);
-      }
-      return [];
-    };
-    
-    loadImages()
-      .then(images => setProductImages(images))
-      .catch(err => {
-        console.error('[Gallery] Fatal error:', err);
-        setProductImages([]);
-      })
-      .finally(() => setIsLoadingImages(false));
-  }, [selectedDevice, products]);
 
   // Current product helper
   const currentProduct = products.find(p => p.id === selectedDevice) || null;
+  const productImages = useMemo(() => {
+  const extractValidImages = (imagesData: any): string[] => {
+    let images: string[] = [];
+    
+    if (!imagesData) return [];
+    
+    // Handle string (JSON or single URL)
+    if (typeof imagesData === 'string') {
+      const trimmed = imagesData.trim();
+      if (trimmed.startsWith('[')) {
+        try {
+          const parsed = JSON.parse(trimmed);
+          images = Array.isArray(parsed) ? parsed : [parsed];
+        } catch {
+          images = trimmed ? [trimmed] : [];
+        }
+      } else if (trimmed) {
+        images = [trimmed];
+      }
+    } else if (Array.isArray(imagesData)) {
+      images = imagesData;
+    }
+    
+    // Filter valid URLs
+    return images.filter((img: any) => {
+      if (!img || typeof img !== 'string') return false;
+      const s = img.trim();
+      return s.length > 0 && (s.startsWith('http') || s.startsWith('data:') || s.startsWith('/'));
+    }).map((img: string) => img.trim());
+  };
+    const images = extractValidImages(gallery);
+    if (images.length) return images;
+    return Array.from(new Set([...extractValidImages(currentProduct?.imageUrl), ...extractValidImages(currentProduct?.images)]));
+  }, [gallery, currentProduct]);
 
   /**
    * Преимущества выбранного товара.
@@ -311,9 +224,9 @@ export default function Home() {
   });
 
   // Extract contact settings
-  const contactEmail = settingsData?.settings?.find((s: any) => s.key === 'contact_email')?.value || 'info@example.com';
-  const contactPhone = settingsData?.settings?.find((s: any) => s.key === 'contact_phone')?.value || '+7 (999) 123-45-67';
-  const contactAddress = settingsData?.settings?.find((s: any) => s.key === 'contact_address')?.value || 'Москва, Россия';
+  const contactEmail = settingsData?.settings?.find((s: any) => s.key === 'contact_email')?.value || '';
+  const contactPhone = settingsData?.settings?.find((s: any) => s.key === 'contact_phone')?.value || '';
+  const contactAddress = settingsData?.settings?.find((s: any) => s.key === 'contact_address')?.value || '';
   const fileUploadEnabled = settingsData?.settings?.find((s: any) => s.key === 'enable_file_upload')?.value !== 'false';
   const contactTelegramRaw = settingsData?.settings?.find((s: any) => s.key === 'contact_telegram')?.value || '';
   const telegramInfo = (() => {
@@ -420,17 +333,17 @@ export default function Home() {
 
   const { toast } = useToast();
 
-  const { data: userData } = useQuery<{ success: boolean; user?: { firstName?: string | null; lastName?: string | null; phone?: string | null; email?: string | null } } | null>({
-    queryKey: ['/api/auth/me'],
-    queryFn: getQueryFn({ on401: "returnNull" }),
-  });
+  const { data: user } = useCurrentUser();
+  const defaults = useMemo(() => ({
+    name: [user?.firstName, user?.lastName].filter(Boolean).join(" "),
+    email: user?.email || "",
+    phone: user?.phone || "",
+  }), [user?.firstName, user?.lastName, user?.email, user?.phone]);
 
   const form = useForm<InsertContactSubmission>({
     resolver: zodResolver(insertContactSubmissionSchema),
     defaultValues: {
-      name: userData && 'success' in userData && userData.success && userData.user ? `${userData.user.firstName || ""} ${userData.user.lastName || ""}`.trim() : "",
-      phone: userData && 'success' in userData && userData.success && userData.user?.phone ? userData.user.phone : "",
-      email: userData && 'success' in userData && userData.success && userData.user?.email ? userData.user.email : "",
+      ...defaults,
       company: "",
       message: "",
       fileName: null,
@@ -439,33 +352,34 @@ export default function Home() {
   });
 
   useEffect(() => {
-    if (userData && 'success' in userData && userData.success && userData.user) {
-      const user = userData.user;
-      form.reset({
-        name: `${user.firstName || ""} ${user.lastName || ""}`.trim(),
-        phone: user.phone || "",
-        email: user.email || "",
-        company: "",
-        message: "",
-        fileName: null,
-        fileData: null,
-      });
+    for (const field of ["name", "email", "phone"] as const) {
+      if (!form.getFieldState(field).isDirty) form.setValue(field, defaults[field]);
     }
-  }, [userData, form]);
+  }, [defaults, form]);
 
   const contactMutation = useMutation({
     mutationFn: async (data: InsertContactSubmission) => {
-      const res = await apiRequest("POST", "/api/contact", data);
+      const files = await Promise.all(selectedFiles.map(file => new Promise<{
+        fileName: string; fileData: string; fileSize: number; mimeType: string;
+      }>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = reader.onabort = () => reject(new Error("Не удалось прочитать файл. Выберите его заново."));
+        reader.onload = () => resolve({
+          fileName: file.name, fileData: String(reader.result), fileSize: file.size, mimeType: file.type,
+        });
+        reader.readAsDataURL(file);
+      })));
+      const res = await apiRequest("POST", "/api/contact", { ...data, files, consentPersonalData: true });
       return await res.json();
     },
     onSuccess: (response: any) => {
       toast({
-        title: "Заявка отправлена!",
+        title: response?.filesFailed ? "Проверьте вложения" : "Заявка принята",
         description: response?.message || "Мы свяжемся с вами в ближайшее время.",
         variant: "default",
       });
       queueMicrotask(() => {
-        form.reset();
+        form.reset({ ...defaults, message: "", company: "" });
         setSelectedFiles([]);
         setConsentPersonalData(false);
         setConsentDataProcessing(false);
@@ -492,8 +406,13 @@ export default function Home() {
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
 
-    const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB
-    const MAX_TOTAL_SIZE = 50 * 1024 * 1024; // 50MB total limit
+    const MAX_FILE_SIZE = MAX_CONTACT_BYTES;
+    const MAX_TOTAL_SIZE = MAX_CONTACT_BYTES;
+    if (files.length + selectedFiles.length > MAX_CONTACT_FILES) {
+      toast({ title: "Можно выбрать до 20 файлов", variant: "destructive" });
+      e.target.value = "";
+      return;
+    }
     const ALLOWED_TYPES = [
       'application/pdf',
       'application/msword',
@@ -521,7 +440,7 @@ export default function Home() {
       if (totalSize + file.size > MAX_TOTAL_SIZE) {
         toast({
           title: "Превышен общий размер",
-          description: `Общий размер всех файлов не должен превышать 50 МБ`,
+          description: `Общий размер всех файлов не должен превышать 10 МБ`,
           variant: "destructive",
         });
         break;
@@ -551,67 +470,12 @@ export default function Home() {
       totalSize += file.size;
     }
 
-    if (validFiles.length > 0) {
-      const newFiles = [...selectedFiles, ...validFiles];
-      setSelectedFiles(newFiles);
-
-      // Update form with files array
-      Promise.all(
-        newFiles.map(file => 
-          new Promise<{fileName: string; fileData: string; mimeType: string; fileSize: number}>((resolve) => {
-            const reader = new FileReader();
-            reader.onloadend = () => {
-              resolve({
-                fileName: file.name,
-                fileData: reader.result as string,
-                mimeType: file.type,
-                fileSize: file.size,
-              });
-            };
-            reader.readAsDataURL(file);
-          })
-        )
-      ).then(filesData => {
-        form.setValue("files", filesData);
-        // Keep old fields for backward compatibility (set to null)
-        form.setValue("fileName", null);
-        form.setValue("fileData", null);
-      });
-    }
-
-    // Reset input
-    e.target.value = '';
+    if (validFiles.length) setSelectedFiles([...selectedFiles, ...validFiles]);
+    e.target.value = "";
   };
 
   const removeFile = (index: number) => {
-    const newFiles = selectedFiles.filter((_, i) => i !== index);
-    setSelectedFiles(newFiles);
-
-    if (newFiles.length === 0) {
-      form.setValue("files", undefined);
-      form.setValue("fileName", null);
-      form.setValue("fileData", null);
-    } else {
-      // Update form with remaining files
-      Promise.all(
-        newFiles.map(file => 
-          new Promise<{fileName: string; fileData: string; mimeType: string; fileSize: number}>((resolve) => {
-            const reader = new FileReader();
-            reader.onloadend = () => {
-              resolve({
-                fileName: file.name,
-                fileData: reader.result as string,
-                mimeType: file.type,
-                fileSize: file.size,
-              });
-            };
-            reader.readAsDataURL(file);
-          })
-        )
-      ).then(filesData => {
-        form.setValue("files", filesData);
-      });
-    }
+    setSelectedFiles(files => files.filter((_, i) => i !== index));
   };
 
   const onSubmit = (data: InsertContactSubmission) => {
@@ -623,13 +487,13 @@ export default function Home() {
       });
       return;
     }
-    contactMutation.mutate({ ...data, consentPersonalData: true } as any);
+    contactMutation.mutate(data);
   };
 
   // Ошибки показываем только после первой попытки отправки, иначе подсказки
   // выскакивают уже на первом введённом символе.
   const setField = (field: "name" | "phone" | "email" | "company" | "message", value: string) => {
-    form.setValue(field, value, { shouldValidate: form.formState.isSubmitted });
+    form.setValue(field, value, { shouldDirty: true, shouldValidate: form.formState.isSubmitted });
   };
 
   const fieldError = (field: "name" | "phone" | "email" | "company" | "message") => {
@@ -654,33 +518,17 @@ export default function Home() {
     }
   };
 
-  // Scroll animation hook
-  useEffect(() => {
-    const observerOptions = {
-      threshold: 0.1,
-      rootMargin: "0px 0px -50px 0px"
-    };
 
-    const observer = new IntersectionObserver((entries) => {
-      entries.forEach(entry => {
-        if (entry.isIntersecting) {
-          entry.target.classList.add("visible");
-        }
-      });
-    }, observerOptions);
-
-    document.querySelectorAll(".scroll-animate, .scroll-animate-arrow").forEach(el => {
-      observer.observe(el);
-    });
-
-    return () => observer.disconnect();
-  }, []);
-
-  // Counter animation
-  useCounter();
-
+  const stages = Number(/^\s*(\d+)\s*(?:ступ|$)/i.exec(device.steps)?.[1]);
+  const hasScale = stages > 0 && stages <= 64;
+  const price = currentProduct && Number(currentProduct.price);
+  const technical = [
+    ["Мощность", device.power, "power"],
+    ["Регулировка", device.steps, "steps"],
+    ["Тип тока", device.voltage, "voltage"],
+  ];
   return (
-    <div className="min-h-screen">
+    <div className="vk-catalog min-h-screen">
       <Navigation 
         selectedDevice={selectedDevice} 
         onDeviceChange={setSelectedDevice}
@@ -690,7 +538,7 @@ export default function Home() {
       {showScrollTop && (
         <button
           onClick={scrollToTop}
-          className="scroll-to-top-btn fixed bottom-4 sm:bottom-6 right-4 sm:right-6 z-40 w-11 h-11 sm:w-12 sm:h-12 bg-primary hover:bg-primary/90 text-primary-foreground rounded-full shadow-lg shadow-primary/40 hover:shadow-primary/60 flex items-center justify-center transition-all duration-300 hover:scale-110 active:scale-95 hover:-translate-y-1"
+          className="fixed bottom-6 right-6 z-40 w-11 h-11 bg-card border rounded-lg flex items-center justify-center hover:bg-muted transition-colors"
           data-testid="button-scroll-top-floating"
           aria-label="Вернуться в начало"
         >
@@ -698,96 +546,51 @@ export default function Home() {
         </button>
       )}
 
-      <section
-        id="hero"
-        className="relative min-h-screen flex items-center justify-center overflow-hidden page-load"
-      >
-        <div className="absolute inset-0 bg-grid-pattern opacity-30 animate-fade-up" />
-        
-        <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 md:px-8 py-16 sm:py-24 md:py-32 lg:py-40 text-center">
-          <Badge 
-            variant="secondary" 
-            className="mb-4 sm:mb-6 text-xs sm:text-sm font-medium px-3 sm:px-4 py-1.5 sm:py-2 animate-fade-scale"
-            data-testid="badge-new-equipment"
-          >
-            {t("home_hero_badge")}
-          </Badge>
-          
-          <h1 className="text-3xl sm:text-4xl md:text-5xl lg:text-7xl font-bold mb-4 sm:mb-6 bg-clip-text text-transparent bg-gradient-to-r from-foreground to-foreground/70 animate-fade-up leading-tight" style={{ animationDelay: "0.1s" }} data-testid="heading-hero">
-            {device.name}
-          </h1>
-          
-          <p className="text-base sm:text-lg md:text-xl lg:text-2xl text-muted-foreground max-w-4xl mx-auto mb-6 sm:mb-8 leading-relaxed animate-fade-up px-2" style={{ animationDelay: "0.2s" }} data-testid="text-hero-description">
-            {device.description}
-          </p>
-          
-          <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-3 md:gap-4 mb-8 sm:mb-12 animate-fade-up" style={{ animationDelay: "0.3s" }}>
-            <div className="flex items-center gap-1.5 sm:gap-2 bg-card px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-lg border border-card-border hover:border-primary/50 transition-all duration-300 cursor-pointer hover-fade-up-animation" data-testid="kpi-power">
-              <Gauge className="h-4 sm:h-5 w-4 sm:w-5 text-primary" />
-              <span className="font-mono text-xs sm:text-sm font-semibold" data-testid="text-power" key={selectedDevice}>{device?.power ? parseInt(device.power) : "—"}</span>
-              <span className="font-mono text-xs sm:text-sm font-semibold">{t("home_hero_unit_kw")}</span>
-            </div>
-            <div className="flex items-center gap-1.5 sm:gap-2 bg-card px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-lg border border-card-border hover:border-tech-cyan/50 transition-all duration-300 cursor-pointer hover-fade-up-animation" data-testid="kpi-steps">
-              <Zap className="h-4 sm:h-5 w-4 sm:w-5 text-tech-cyan" />
-              <span className="font-mono text-xs sm:text-sm font-semibold" data-testid="text-steps">{device.steps}</span>
-            </div>
-            <div className="flex items-center gap-1.5 sm:gap-2 bg-card px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-lg border border-card-border hover:border-chart-3/50 transition-all duration-300 cursor-pointer hover-fade-up-animation" data-testid="kpi-voltage">
-              <Cable className="h-4 sm:h-5 w-4 sm:w-5 text-chart-3" />
-              <span className="font-mono text-xs sm:text-sm font-semibold" data-testid="text-voltage">{device.voltage}</span>
+      <section id="hero" className="vk-hero max-w-7xl mx-auto px-4 sm:px-8">
+        {catalogFailed ? <div role="alert">Каталог недоступен. <Button variant="outline" onClick={() => reloadCatalog()}>Повторить</Button></div>
+        : !currentProduct ? <p role="status">{isLoadingProducts ? "Загрузка каталога…" : "Сейчас нет доступных моделей"}</p>
+        : <div className="vk-showcase">
+          <div className="vk-intro">
+            <div className="vk-caption" data-testid="badge-new-equipment">{t("home_hero_badge")}</div>
+            <h1 data-testid="heading-hero">{device.name}</h1>
+            <p className="mt-4 text-lg text-muted-foreground leading-relaxed" data-testid="text-hero-description">
+              {!device.description || /^(Professional|Powerful|Compact) load device$/.test(device.description) ? "Нагрузочное устройство для испытаний генераторов и источников бесперебойного питания" : device.description}
+            </p>
+            <div className="vk-actions">
+              <Button size="lg" className="max-sm:w-full" onClick={scrollToContact} data-testid="button-hero-cta-primary">{t("home_hero_cta")}<ArrowRight className="ml-2 w-4 h-4" /></Button>
+              <Button size="lg" className="max-sm:w-full" variant="outline" onClick={() => document.getElementById("specifications")?.scrollIntoView()} data-testid="button-hero-cta-secondary">{t("home_hero_cta_secondary")}</Button>
             </div>
           </div>
-          
-          <div className="flex flex-col gap-3 sm:flex-row sm:gap-4 justify-center items-center animate-fade-up px-4 sm:px-0" style={{ animationDelay: "0.4s" }}>
-            <div className="arrow-button w-full sm:w-auto">
-              <Button 
-                size="lg" 
-                onClick={scrollToContact}
-                data-testid="button-hero-cta-primary"
-                className="text-sm sm:text-base w-full sm:w-auto px-6 sm:px-8 h-11 sm:h-12 magnetic-btn shadow-lg shadow-primary/40 hover:shadow-primary/70 hover:-translate-y-1 transition-all duration-300 font-semibold"
-              >
-                {t("home_hero_cta")}
-                <ArrowRight className="ml-2 h-4 sm:h-5 w-4 sm:w-5 animated-arrow" />
-              </Button>
-            </div>
-            <div className="arrow-button w-full sm:w-auto">
-              <Button 
-                size="lg" 
-                variant="outline"
-                onClick={() => document.getElementById("specifications")?.scrollIntoView({ behavior: "smooth" })}
-                data-testid="button-hero-cta-secondary"
-                className="text-sm sm:text-base w-full sm:w-auto px-6 sm:px-8 h-11 sm:h-12 magnetic-btn shadow-lg shadow-primary/20 hover:shadow-primary/40 hover:-translate-y-1 transition-all duration-300 font-semibold border-primary/50 hover:border-primary/80"
-              >
-                {t("home_hero_cta_secondary")}
-                <ArrowRight className="ml-2 h-4 sm:h-5 w-4 sm:w-5 animated-arrow" />
-              </Button>
+          <ModelView key={currentProduct.id} name={device.name} sku={currentProduct.sku || device.name}
+            photo={productImages[0]} stages={hasScale ? stages : undefined} />
+          <div className="vk-summary">
+            <dl>
+              {technical.map(([label, value, key]) => (
+                <div key={key} data-testid={"kpi-" + key}>
+                  <dt>{label}</dt>
+                  <dd data-testid={"text-" + key}>{value}</dd>
+                </div>
+              ))}
+            </dl>
+            <div className="vk-purchase">
+              <div>
+                {!!price && price > 0 && <p>{price.toLocaleString("ru-RU")} ₽</p>}
+                <span>{currentProduct.stock > 0 ? "В наличии" : "Нет в наличии"}</span>
+              </div>
+              <Button size="lg" variant="outline" disabled={currentProduct.stock <= 0} onClick={handleBuyClick} data-testid="button-hero-buy"><ShoppingCart className="mr-2 w-4 h-4"/>{t("home_hero_buy")}</Button>
             </div>
           </div>
-          <div className="mt-6 sm:mt-12 flex justify-center animate-fade-up px-4 sm:px-0" style={{ animationDelay: "0.5s" }}>
-            <Button 
-              size="lg" 
-              onClick={handleBuyClick}
-              data-testid="button-hero-buy"
-              className="text-sm sm:text-base w-full sm:w-auto px-8 sm:px-12 h-11 sm:h-12 magnetic-btn shadow-lg shadow-green-600/40 hover:shadow-green-600/70 hover:-translate-y-1 transition-all duration-300 font-semibold group bg-green-600 hover:bg-green-700 text-white border-0"
-            >
-              <ShoppingCart className="mr-2 h-4 sm:h-5 w-4 sm:w-5 transition-all duration-300 group-hover:rotate-12" />
-              {t("home_hero_buy")}
-            </Button>
-          </div>
-          
-          <div className="mt-8 sm:mt-16 text-xs text-muted-foreground uppercase tracking-wider animate-float hidden sm:block">
-            {t("home_hero_scroll")}
-          </div>
-        </div>
+        </div>}
       </section>
 
-      <section id="purpose" className="py-16 sm:py-20 md:py-24 lg:py-32 scroll-animate">
+      <section id="purpose" className="py-16 lg:py-24">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 md:px-8">
           <div className="grid md:grid-cols-2 gap-8 sm:gap-10 md:gap-12 items-center">
             <div>
-              <Badge variant="secondary" className="mb-4" data-testid="badge-purpose-section">
+              <div className="vk-caption mb-4" data-testid="badge-purpose-section">
                 {t("home_purpose_badge")}
-              </Badge>
-              <h2 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-bold mb-4 sm:mb-6" data-testid="heading-purpose">
+              </div>
+              <h2 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-semibold mb-4 sm:mb-6" data-testid="heading-purpose">
                 {t("home_purpose_title")}
               </h2>
               <p className="text-base sm:text-lg text-muted-foreground mb-4 sm:mb-6 leading-relaxed" data-testid="text-purpose-1">
@@ -798,7 +601,7 @@ export default function Home() {
               </p>
               
               <div className="space-y-3">
-                <h3 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground mb-4" data-testid="heading-parameters">
+                <h3 className="text-sm font-semibold  text-muted-foreground mb-4" data-testid="heading-parameters">
                   {t("home_purpose_params_heading")}
                 </h3>
                 {lines("home_purpose_params").map((label, idx) => {
@@ -807,11 +610,11 @@ export default function Home() {
                   return (
                   <div 
                     key={idx} 
-                    className="flex items-center gap-3 text-foreground scroll-animate"
+                    className="flex items-center gap-3 text-foreground"
                     data-testid={`param-${idx}`}
                   >
-                    <div className="w-10 h-10 rounded-md bg-primary/10 flex items-center justify-center flex-shrink-0 transition-all duration-300 hover:scale-110 hover:bg-primary/20 hover:shadow-lg hover:shadow-primary/30 cursor-pointer group">
-                      <param.icon className="h-5 w-5 text-primary transition-transform duration-300 group-hover:rotate-12" />
+                    <div className="text-muted-foreground">
+                      <param.icon className="h-4 w-4" />
                     </div>
                     <span className="font-medium">{param.label}</span>
                   </div>
@@ -820,23 +623,20 @@ export default function Home() {
               </div>
             </div>
             
-            <div className="w-full flex justify-center animate-fade-up" style={{ animationDelay: "0.3s" }}>
-              <PowerGauge 
-                maxPower={device?.maxPower ? parseInt(device.maxPower.split(" ")[0]) : 100}
-                useEnhancedScale={selectedDevice === "nu-200"}
-              />
+            <div className="w-full flex justify-center">
+              <PowerGauge power={device.power} />
             </div>
           </div>
         </div>
       </section>
 
-      <section id="benefits" className="py-16 sm:py-20 md:py-24 lg:py-32 bg-muted/30 scroll-animate">
+      <section id="benefits" className="py-16 lg:py-24 bg-muted/30">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 md:px-8">
-          <div className="text-center mb-10 sm:mb-12 md:mb-16 animate-fade-up">
-            <Badge variant="secondary" className="mb-4" data-testid="badge-benefits-section">
+          <div className="vk-section-head">
+            <div className="vk-caption mb-4" data-testid="badge-benefits-section">
               {t("home_benefits_badge")}
-            </Badge>
-            <h2 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-bold mb-4" data-testid="heading-benefits">
+            </div>
+            <h2 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-semibold mb-4" data-testid="heading-benefits">
               {t("home_benefits_title")}
             </h2>
             <p className="text-base sm:text-lg text-muted-foreground max-w-3xl mx-auto px-2" data-testid="text-benefits-desc">
@@ -856,7 +656,7 @@ export default function Home() {
               return (
                 <Card
                   key={idx}
-                  className="hover-elevate transition-all duration-300 card-hover stagger-item hover:shadow-lg hover:shadow-primary/10 border-border/50 hover:border-primary/30"
+                  className="vk-benefit"
                   data-testid={`card-benefit-${idx}`}
                 >
                   <CardHeader>
@@ -879,13 +679,13 @@ export default function Home() {
         </div>
       </section>
 
-      <section id="specifications" className="py-16 sm:py-20 md:py-24 lg:py-32 scroll-animate">
+      <section id="specifications" className="py-16 lg:py-24">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 md:px-8">
-          <div className="text-center mb-10 sm:mb-12 md:mb-16 animate-fade-up">
-            <Badge variant="secondary" className="mb-4" data-testid="badge-specs-section">
+          <div className="vk-section-head">
+            <div className="vk-caption mb-4" data-testid="badge-specs-section">
               {t("home_specs_badge")}
-            </Badge>
-            <h2 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-bold mb-4" data-testid="heading-specifications">
+            </div>
+            <h2 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-semibold mb-4" data-testid="heading-specifications">
               {specGroups?.heading || t("home_specs_title")}
             </h2>
             <p className="text-base sm:text-lg text-muted-foreground max-w-3xl mx-auto px-2" data-testid="text-specifications-desc">
@@ -1111,34 +911,34 @@ export default function Home() {
             </Tabs>
           )}
 
-          <div className="flex justify-center mt-12 animate-fade-up">
+          <div className="flex justify-center mt-12">
             <Button 
               size="lg" 
               onClick={handleBuyClick}
               data-testid="button-specifications-buy"
-              className="text-base px-10 h-12 shadow-lg shadow-green-600/40 hover:shadow-green-600/70 transition-all duration-300 font-semibold group bg-green-600 hover:bg-green-700 text-white border-0"
+              className="text-base px-10 h-12 shadow-lg shadow-green-600/40 hover:shadow-green-600/70 transition-colors duration-300 font-semibold group bg-green-600 hover:bg-green-700 text-white border-0"
             >
-              <ShoppingCart className="mr-2 h-5 w-5 transition-all duration-300 group-hover:rotate-12" />
+              <ShoppingCart className="mr-2 h-5 w-5 transition-colors duration-300 group-hover:rotate-12" />
               {t("home_specs_order", { device: device.name })}
             </Button>
           </div>
         </div>
       </section>
 
-      <section id="delivery" className="py-16 sm:py-20 md:py-24 lg:py-32 bg-muted/30">
+      <section id="delivery" className="py-16 lg:py-24 bg-muted/30">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 md:px-8">
-          <div className="text-center mb-10 sm:mb-12 md:mb-16 scroll-animate">
-            <Badge variant="secondary" className="mb-4" data-testid="badge-delivery-section">
+          <div className="vk-section-head">
+            <div className="vk-caption mb-4" data-testid="badge-delivery-section">
               {t("home_delivery_badge")}
-            </Badge>
-            <h2 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-bold mb-4" data-testid="heading-delivery">
+            </div>
+            <h2 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-semibold mb-4" data-testid="heading-delivery">
               {t("home_delivery_title")}
             </h2>
             <p className="text-base sm:text-lg text-muted-foreground max-w-3xl mx-auto px-2" data-testid="text-delivery-desc">
               {t("home_delivery_subtitle")}
             </p>
           </div>
-          <div className="grid md:grid-cols-2 gap-4 sm:gap-6 md:gap-8 scroll-animate">
+          <div className="grid md:grid-cols-2 gap-4 sm:gap-6 md:gap-8">
             <Card>
               <CardHeader>
                 <CardTitle className="flex items-center gap-2">
@@ -1188,20 +988,20 @@ export default function Home() {
         </div>
       </section>
 
-      <section id="documentation" className="py-16 sm:py-20 md:py-24 lg:py-32">
+      <section id="documentation" className="py-16 lg:py-24">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 md:px-8">
-          <div className="text-center mb-10 sm:mb-12 md:mb-16 scroll-animate">
-            <Badge variant="secondary" className="mb-4" data-testid="badge-docs-section">
+          <div className="vk-section-head">
+            <div className="vk-caption mb-4" data-testid="badge-docs-section">
               {t("home_docs_badge")}
-            </Badge>
-            <h2 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-bold mb-4" data-testid="heading-documentation">
+            </div>
+            <h2 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-semibold mb-4" data-testid="heading-documentation">
               {t("home_docs_title")}
             </h2>
             <p className="text-base sm:text-lg text-muted-foreground max-w-3xl mx-auto px-2" data-testid="text-documentation-desc">
               {t("home_docs_subtitle")}
             </p>
           </div>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 md:gap-6 mb-8 sm:mb-10 md:mb-12 scroll-animate">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 md:gap-6 mb-8 sm:mb-10 md:mb-12">
             {pairs("home_docs_certs").map((cert, idx) => (
               <Card 
                 key={idx} 
@@ -1245,13 +1045,13 @@ export default function Home() {
       </section>
 
       {/* Product Images Gallery - always show section, with loading state */}
-      <section id="gallery" className="py-16 sm:py-20 md:py-24 lg:py-32 scroll-animate">
+      <section id="gallery" className="py-16 lg:py-24">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 md:px-8">
-          <div className="text-center mb-10 sm:mb-12 md:mb-16 animate-fade-up">
-            <Badge variant="secondary" className="mb-4" data-testid="badge-gallery-section">
+          <div className="vk-section-head">
+            <div className="vk-caption mb-4" data-testid="badge-gallery-section">
               {t("home_gallery_badge")}
-            </Badge>
-            <h2 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-bold mb-4" data-testid="heading-gallery">
+            </div>
+            <h2 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-semibold mb-4" data-testid="heading-gallery">
               {t("home_gallery_title", { device: device.name })}
             </h2>
             <p className="text-base sm:text-lg text-muted-foreground max-w-3xl mx-auto px-2" data-testid="text-gallery-desc">
@@ -1297,7 +1097,7 @@ export default function Home() {
                 return (
                   <div
                     key={`${currentProduct?.id || 'product'}-image-${idx}`}
-                    className="group relative overflow-hidden rounded-xl border border-border hover:border-primary/50 transition-all duration-300 hover:shadow-lg hover:shadow-primary/10 hover:-translate-y-1"
+                    className="group relative overflow-hidden rounded-xl border border-border hover:border-primary/50 transition-colors duration-300 hover:shadow-lg hover:shadow-primary/10 hover:-translate-y-1"
                     data-testid={`gallery-image-${idx}`}
                   >
                     <div 
@@ -1307,7 +1107,7 @@ export default function Home() {
                       <img
                         src={trimmedUrl}
                         alt={`${device.name} - Фото ${idx + 1}`}
-                        className="object-contain transition-transform duration-300 group-hover:scale-105"
+                        className="object-contain"
                         style={{ 
                           maxWidth: '100%', 
                           maxHeight: '580px',
@@ -1346,13 +1146,13 @@ export default function Home() {
         </div>
       </section>
 
-      <section id="applications" className="py-16 sm:py-20 md:py-24 lg:py-32 bg-muted/30">
+      <section id="applications" className="py-16 lg:py-24 bg-muted/30">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 md:px-8">
-          <div className="text-center mb-10 sm:mb-12 md:mb-16 scroll-animate">
-            <Badge variant="secondary" className="mb-4" data-testid="badge-apps-section">
+          <div className="vk-section-head">
+            <div className="vk-caption mb-4" data-testid="badge-apps-section">
               {t("home_apps_badge")}
-            </Badge>
-            <h2 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-bold mb-4" data-testid="heading-applications">
+            </div>
+            <h2 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-semibold mb-4" data-testid="heading-applications">
               {t("home_apps_title")}
             </h2>
             <p className="text-base sm:text-lg text-muted-foreground max-w-3xl mx-auto px-2" data-testid="text-applications-desc">
@@ -1360,14 +1160,14 @@ export default function Home() {
             </p>
           </div>
 
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6 md:gap-8 scroll-animate">
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6 md:gap-8">
             {pairs("home_applications").map((app, idx) => {
               const icons = [Factory, Cpu, Gauge, Shield, Battery, Zap];
               const Icon = icons[idx % icons.length];
               return (
               <div 
                 key={idx} 
-                className="flex flex-col items-center text-center p-5 sm:p-6 rounded-xl hover-elevate bg-card border border-card-border transition-all duration-300"
+                className="vk-application"
                 data-testid={`app-${idx}`}
               >
                 <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-primary/10 flex items-center justify-center mb-3 sm:mb-4">
@@ -1384,12 +1184,12 @@ export default function Home() {
         </div>
       </section>
 
-      <section id="about" className="py-16 sm:py-20 md:py-24 lg:py-32 scroll-animate">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 md:px-8 text-center animate-fade-up">
-          <Badge variant="secondary" className="mb-4" data-testid="badge-about-section">
+      <section id="about" className="py-16 lg:py-24">
+        <div className="max-w-4xl mx-auto px-4 sm:px-6 md:px-8 text-center">
+          <div className="vk-caption mb-4" data-testid="badge-about-section">
             {t("home_about_badge")}
-          </Badge>
-          <h2 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-bold mb-4 sm:mb-6" data-testid="heading-about">
+          </div>
+          <h2 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-semibold mb-4 sm:mb-6" data-testid="heading-about">
             {t("home_about_title")}
           </h2>
           <p className="text-base sm:text-lg text-muted-foreground mb-8 sm:mb-10 md:mb-12 leading-relaxed" data-testid="text-about-desc">
@@ -1403,21 +1203,21 @@ export default function Home() {
                 className="p-3 sm:p-4 md:p-6"
                 data-testid={`stat-${idx}`}
               >
-                <div className="text-3xl sm:text-4xl md:text-5xl font-bold text-primary mb-1 sm:mb-2">{stat.value}</div>
-                <div className="text-[10px] sm:text-xs md:text-sm text-muted-foreground uppercase tracking-wide">{stat.label}</div>
+                <div className="text-3xl sm:text-4xl md:text-5xl font-semibold text-primary mb-1 sm:mb-2">{stat.value}</div>
+                <div className="text-xs sm:text-sm text-muted-foreground ">{stat.label}</div>
               </div>
             ))}
           </div>
         </div>
       </section>
 
-      <section id="contact" className="py-16 sm:py-20 md:py-24 lg:py-32 bg-muted/30 scroll-animate">
+      <section id="contact" className="py-16 lg:py-24 bg-muted/30">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 md:px-8">
-          <div className="text-center mb-8 sm:mb-12 md:mb-16 animate-fade-up">
-            <Badge variant="secondary" className="mb-3 sm:mb-4" data-testid="badge-contact-section">
+          <div className="vk-section-head">
+            <div className="vk-caption mb-4" data-testid="badge-contact-section">
               {t("home_contact_badge")}
-            </Badge>
-            <h2 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-bold mb-3 sm:mb-4" data-testid="heading-contact">
+            </div>
+            <h2 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-semibold mb-3 sm:mb-4" data-testid="heading-contact">
               {t("home_contact_title")}
             </h2>
             <p className="text-sm sm:text-base md:text-base sm:text-lg text-muted-foreground max-w-3xl mx-auto px-2 px-2" data-testid="text-contact-desc">
@@ -1426,7 +1226,7 @@ export default function Home() {
           </div>
 
           <div className="grid lg:grid-cols-5 gap-6 sm:gap-8 lg:gap-12">
-            <div className="lg:col-span-3">
+            <div className="min-w-0 lg:col-span-3">
               <Card>
                 <CardContent className="p-4 sm:p-6">
                   <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4 sm:space-y-6">
@@ -1502,7 +1302,7 @@ export default function Home() {
                       <Label className="text-xs sm:text-sm">{t("home_contact_files")}</Label>
                       <label
                         htmlFor="file-upload"
-                        className="mt-1.5 sm:mt-2 flex flex-col items-center justify-center w-full h-24 sm:h-32 border-2 border-dashed border-border rounded-lg cursor-pointer hover-elevate transition-all"
+                        className="mt-1.5 sm:mt-2 flex flex-col items-center justify-center w-full h-24 sm:h-32 border-2 border-dashed border-border rounded-lg cursor-pointer hover-elevate transition-colors"
                         data-testid="file-drop-zone"
                       >
                         <Upload className="h-6 w-6 sm:h-8 sm:w-8 text-muted-foreground mb-1.5 sm:mb-2" />
@@ -1510,9 +1310,10 @@ export default function Home() {
                           {t("home_contact_files_hint")}
                         </span>
                         <span className="text-xs text-muted-foreground mt-1">
-                          {t("home_contact_files_limits")}
+                          {t("home_contact_files_limits").replace(/50 МБ/g, "10 МБ")}
                         </span>
                         <input
+                          disabled={contactMutation.isPending}
                           id="file-upload"
                           type="file"
                           className="hidden"
@@ -1609,11 +1410,13 @@ export default function Home() {
             </div>
 
             <div className="lg:col-span-2 space-y-4 sm:space-y-6">
+              {(contactPhone || contactEmail || telegramInfo || contactAddress) && (
               <Card>
                 <CardHeader className="p-4 sm:p-6 pb-2 sm:pb-4">
                   <CardTitle className="text-base sm:text-lg">{t("home_contact_info_title")}</CardTitle>
                 </CardHeader>
                 <CardContent className="p-4 sm:p-6 pt-0 sm:pt-0 space-y-3 sm:space-y-4">
+                  {contactPhone && (
                   <div className="flex items-start gap-2.5 sm:gap-3" data-testid="contact-phone">
                     <Phone className="h-4 w-4 sm:h-5 sm:w-5 text-primary mt-0.5 flex-shrink-0" />
                     <div>
@@ -1621,7 +1424,8 @@ export default function Home() {
                       <a href={`tel:${contactPhone.replace(/\D/g, '')}`} className="text-xs sm:text-sm text-muted-foreground hover:text-primary" data-testid="text-phone">{contactPhone}</a>
                     </div>
                   </div>
-                  <Separator />
+                  )}
+                  {contactEmail && (
                   <div className="flex items-start gap-2.5 sm:gap-3" data-testid="contact-email">
                     <Mail className="h-4 w-4 sm:h-5 sm:w-5 text-primary mt-0.5 flex-shrink-0" />
                     <div>
@@ -1629,9 +1433,9 @@ export default function Home() {
                       <a href={`mailto:${contactEmail}`} className="text-xs sm:text-sm text-muted-foreground hover:text-primary break-all" data-testid="text-email">{contactEmail}</a>
                     </div>
                   </div>
+                  )}
                   {telegramInfo && (
                     <>
-                      <Separator />
                       <div className="flex items-start gap-2.5 sm:gap-3" data-testid="contact-telegram">
                         <Send className="h-4 w-4 sm:h-5 sm:w-5 text-primary mt-0.5 flex-shrink-0" />
                         <div>
@@ -1649,7 +1453,7 @@ export default function Home() {
                       </div>
                     </>
                   )}
-                  <Separator />
+                  {contactAddress && (
                   <div className="flex items-start gap-2.5 sm:gap-3" data-testid="contact-address">
                     <MapPin className="h-4 w-4 sm:h-5 sm:w-5 text-primary mt-0.5 flex-shrink-0" />
                     <div>
@@ -1659,9 +1463,10 @@ export default function Home() {
                       </div>
                     </div>
                   </div>
+                  )}
                 </CardContent>
               </Card>
-
+              )}
               <Card className="bg-primary/5 border-primary/20" data-testid="card-response-time">
                 <CardContent className="p-4 sm:pt-6">
                   <div className="text-xs sm:text-sm text-center">
@@ -1683,7 +1488,7 @@ export default function Home() {
             <div className="text-center sm:text-left">
               <div className="flex items-center gap-3 mb-3 sm:mb-4 justify-center sm:justify-start">
                 <div className="w-9 h-9 sm:w-10 sm:h-10 bg-primary rounded-md flex items-center justify-center">
-                  <span className="text-primary-foreground font-bold text-lg sm:text-xl font-mono">{t("footer_brand_mark")}</span>
+                  <span className="text-primary-foreground font-semibold text-lg sm:text-xl font-mono">{t("footer_brand_mark")}</span>
                 </div>
                 <div>
                   <div className="text-sm font-semibold">{device.name}</div>
@@ -1762,5 +1567,30 @@ export default function Home() {
         product={selectedProduct}
       />
     </div>
+  );
+}
+
+function ModelView({ photo, name, sku, stages }: {
+  photo?: string; name: string; sku: string; stages?: number;
+}) {
+  const [diagram, setDiagram] = useState(false);
+  const [broken, setBroken] = useState<string>();
+  const available = !!photo && broken !== photo;
+  const showPhoto = available && !diagram;
+  return (
+    <figure className="vk-visual">
+      {showPhoto
+        ? <img src={photo} alt={name} fetchPriority="high" onError={() => setBroken(photo)} />
+        : <LoadStack stages={stages} />}
+      <figcaption>
+        {available ? (
+          <button type="button" className="min-h-11 text-primary underline underline-offset-4"
+            onClick={() => setDiagram(!diagram)}>
+            {showPhoto ? "Показать 3D-схему" : "Показать фото"}
+          </button>
+        ) : <span>{stages ? "Схема ступеней нагрузки" : "Иллюстрация"}</span>}
+        <span>{sku}</span>
+      </figcaption>
+    </figure>
   );
 }

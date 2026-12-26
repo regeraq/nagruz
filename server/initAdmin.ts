@@ -76,7 +76,8 @@ export async function initAdminAccount(): Promise<void> {
       }
     }
 
-    // Initialize default products (ONLY if they don't exist)
+    // Стартовый каталог создаётся только при явной подготовке демонстрационного стенда.
+    if (process.env.SEED_DEMO_PRODUCTS !== "true" || process.env.NODE_ENV === "production") return;
     const defaultProducts = [
       {
         id: "nu-100",

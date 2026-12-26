@@ -1,11 +1,11 @@
 import { useState, useEffect, useMemo } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { getQueryFn, apiRequest } from "@/lib/queryClient";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCurrentUser } from "@/hooks/useCurrentUser";
+import { apiRequest } from "@/lib/queryClient";
 import { Breadcrumbs } from "@/components/breadcrumbs";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
-import { Phone, Mail, MapPin, Send, Clock, Loader2, MessageCircle, Link as LinkIcon } from "lucide-react";
+import { Phone, Mail, MapPin, Send, Clock, Loader2, MessageCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -31,13 +31,7 @@ export default function Contacts() {
   const [consentPersonalData, setConsentPersonalData] = useState(false);
   const [consentDataProcessing, setConsentDataProcessing] = useState(false);
 
-  const { data: userData } = useQuery<{
-    success: boolean;
-    user?: { firstName?: string; lastName?: string; email?: string; phone?: string };
-  } | null>({
-    queryKey: ['/api/auth/me'],
-    queryFn: getQueryFn({ on401: "returnNull" }),
-  });
+  const { data: user } = useCurrentUser();
 
   // Публичные настройки сайта (email/phone/address + SEO + 152-ФЗ)
   const { data: settingsData } = useQuery<any>({
@@ -120,16 +114,14 @@ export default function Contacts() {
   }
 
   useEffect(() => {
-    if (userData?.success && userData?.user) {
-      const user = userData.user;
-      setFormData(prev => ({
-        ...prev,
-        name: `${user.firstName || ""} ${user.lastName || ""}`.trim() || prev.name,
-        email: user.email || prev.email,
-        phone: user.phone || prev.phone,
-      }));
-    }
-  }, [userData]);
+    if (!user) return;
+    setFormData(prev => ({
+      ...prev,
+      name: prev.name || [user.firstName, user.lastName].filter(Boolean).join(" "),
+      email: prev.email || user.email,
+      phone: prev.phone || user.phone || "",
+    }));
+  }, [user?.id]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -156,13 +148,13 @@ export default function Contacts() {
       if (response.ok && payload.success) {
         toast({
           title: "Спасибо!",
-          description: "Ваша заявка успешно отправлена. Мы свяжемся с вами в ближайшее время.",
+          description: "Заявка принята. Мы свяжемся с вами в ближайшее время.",
           variant: "default",
         });
         setFormData({
-          name: userData?.user ? `${userData.user.firstName || ""} ${userData.user.lastName || ""}`.trim() : "",
-          email: userData?.user?.email || "",
-          phone: userData?.user?.phone || "",
+          name: [user?.firstName, user?.lastName].filter(Boolean).join(" "),
+          email: user?.email || "",
+          phone: user?.phone || "",
           company: "",
           message: "",
         });
@@ -183,15 +175,15 @@ export default function Contacts() {
   };
 
   return (
-    <div className="min-h-screen pt-16 sm:pt-20">
+    <div className="vk-info min-h-screen pt-16 sm:pt-20">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 md:px-8 py-8 sm:py-10 md:py-12">
         <Breadcrumbs items={[{ label: t("contacts_crumb") }]} className="mb-6 sm:mb-8" />
 
-        <div className="text-center mb-10 sm:mb-12 md:mb-16 animate-fade-up">
-          <Badge variant="secondary" className="mb-3 sm:mb-4">
+        <div className="vk-section-head">
+          <div className="vk-caption mb-4">
             {t("contacts_badge")}
-          </Badge>
-          <h1 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-bold mb-3 sm:mb-4 px-2">
+          </div>
+          <h1 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-semibold mb-3 sm:mb-4 px-2">
             {t("contacts_title")}
           </h1>
           <p className="text-base sm:text-lg text-muted-foreground max-w-3xl mx-auto px-2 whitespace-pre-line">
@@ -201,7 +193,7 @@ export default function Contacts() {
 
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6 sm:gap-8 mb-10 sm:mb-12 md:mb-16">
           {contactPhone && (
-            <Card className="scroll-animate">
+            <Card>
               <CardHeader>
                 <div className="flex items-center gap-3">
                   <div className="w-12 h-12 rounded-lg bg-primary/10 flex items-center justify-center">
@@ -225,7 +217,7 @@ export default function Contacts() {
           )}
 
           {contactEmail && (
-            <Card className="scroll-animate">
+            <Card>
               <CardHeader>
                 <div className="flex items-center gap-3">
                   <div className="w-12 h-12 rounded-lg bg-primary/10 flex items-center justify-center">
@@ -251,7 +243,7 @@ export default function Contacts() {
           )}
 
           {contactAddress && (
-            <Card className="scroll-animate">
+            <Card>
               <CardHeader>
                 <div className="flex items-center gap-3">
                   <div className="w-12 h-12 rounded-lg bg-primary/10 flex items-center justify-center">
@@ -284,7 +276,7 @@ export default function Contacts() {
         <Separator className="my-10 sm:my-12 md:my-16" />
 
         <div className="grid sm:grid-cols-2 gap-6 sm:gap-8 md:gap-12 mb-10 sm:mb-12 md:mb-16">
-          <Card className="scroll-animate">
+          <Card>
             <CardHeader className="p-4 sm:p-6">
               <CardTitle className="text-base sm:text-lg md:text-xl">{t("contacts_hours_title")}</CardTitle>
             </CardHeader>
@@ -297,7 +289,7 @@ export default function Contacts() {
           </Card>
 
           {(extraContacts.length > 0 || contactTelegram) && (
-            <Card className="scroll-animate">
+            <Card>
               <CardHeader className="p-4 sm:p-6">
                 <CardTitle className="text-base sm:text-lg md:text-xl">{t("contacts_extra_title")}</CardTitle>
               </CardHeader>
@@ -350,7 +342,7 @@ export default function Contacts() {
           )}
         </div>
 
-        <Card className="scroll-animate bg-primary/5 border-primary/20">
+        <Card className=" bg-primary/5 border-primary/20">
           <CardHeader className="p-4 sm:p-6">
             <CardTitle className="text-base sm:text-lg md:text-xl">{t("contacts_form_title")}</CardTitle>
           </CardHeader>
@@ -358,7 +350,7 @@ export default function Contacts() {
             {submitSuccess && (
               <Alert className="mb-4">
                 <AlertDescription className="text-xs sm:text-sm">
-                  ✓ Заявка успешно отправлена! Мы свяжемся с вами в ближайшее время.
+                  Заявка принята. Мы свяжемся с вами в ближайшее время.
                 </AlertDescription>
               </Alert>
             )}
