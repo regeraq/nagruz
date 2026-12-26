@@ -31,6 +31,7 @@ const MirLogo = ({ className }: { className?: string }) => (
 
 
 interface PaymentModalProps {
+  initialQuantity?: number;
   isOpen: boolean;
   onClose: () => void;
   product: Product | null;
@@ -47,7 +48,7 @@ const STEPS: { key: Step; label: string; icon: React.ElementType }[] = [
   { key: "confirm", label: "Подтверждение", icon: CheckCircle2 },
 ];
 
-export function PaymentModal({ isOpen, onClose, product }: PaymentModalProps) {
+export function PaymentModal({ isOpen, onClose, product, initialQuantity = 1 }: PaymentModalProps) {
   const [currentStep, setCurrentStep] = useState<Step>("product");
   const [quantity, setQuantity] = useState(1);
   const [discount, setDiscount] = useState(0);
@@ -114,7 +115,7 @@ export function PaymentModal({ isOpen, onClose, product }: PaymentModalProps) {
 
   useEffect(() => {
     if (isOpen) {
-      setQuantity(1);
+      setQuantity(Math.max(1, Math.min(initialQuantity, product?.stock ?? 1, 99)));
       setDiscount(0);
       setPaymentStatus("idle");
       setReservation(null);
@@ -138,7 +139,7 @@ export function PaymentModal({ isOpen, onClose, product }: PaymentModalProps) {
       setConsentDataProcessing(false);
       setConsentPublicOffer(false);
     }
-  }, [isOpen, isLoggedIn, user]);
+  }, [isOpen, isLoggedIn, user, initialQuantity, product?.id]);
 
   // Add to favorites mutation
   const addFavoriteMutation = useMutation({

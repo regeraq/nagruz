@@ -1,6 +1,7 @@
 import nodemailer from "nodemailer";
 import assert from "node:assert/strict";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
+import { contentError, contentUrl, initialLayout, readLayout } from "../shared/content-workspace";
 
 // This check only accepts a fresh, explicitly named local test database.
 const url = new URL(process.env.VOLTKEEPER_TEST_DATABASE_URL ?? "about:blank");
@@ -52,6 +53,8 @@ try {
   assert.equal((await storage.getProduct("fixture")).stock, 3);
   assert.equal((await pool.query("SELECT count(*)::int n FROM personal_data_consents")).rows[0].n, 2);
   assert.equal((await storage.getOrdersPage(1, "fixture")).total, 1);
+  assert.equal((await storage.getOrdersPage(1, "fixture", "cancelled", true)).total, 1);
+  assert.equal((await storage.getOrdersPage(1, "fixture", "pending")).total, 0);
   assert.equal((await storage.getOrdersPage(2, "")).orders.length, 0);
   assert.equal((await storage.getUsersPage(1, "")).total, 0);
   const ready = () => pool.query("UPDATE contact_submissions SET mail_next_at=now() WHERE id=$1", [id]);
@@ -85,6 +88,24 @@ try {
   assert.equal(report?.stats.totalOrders, 1);
   assert.equal(report?.stats.periodRevenue, 0);
   assert.equal(report?.stats.periodContacts, 1);
+  const { rows: [owner] } = await pool.query("INSERT INTO users (email) VALUES ('viewer@example.invalid') RETURNING id");
+  assert.equal((await storage.getUsersPage(1, "viewer", "user", true)).total, 1);
+  assert.equal((await storage.getUsersPage(1, "viewer", "admin")).total, 0);
+  const linked = await storage.createContactSubmission(
+    { ...contact, userId: "ignored", productId: "fixture" },
+    { ...consent, userId: owner.id },
+  );
+  assert.equal(linked.userId, owner.id);
+  assert.equal(linked.productId, "fixture");
+  await pool.query("DELETE FROM users WHERE id=$1", [owner.id]);
+  assert.equal((await storage.getContactSubmission(linked.id))?.userId, null);
+  await storage.deleteContactSubmission(linked.id);
+  const hidden = initialLayout.map(row => ({ ...row, visible: row.id !== "specifications" }));
+  assert.equal(readLayout(JSON.stringify(hidden)), initialLayout);
+  assert.ok(contentError({ home_layout: JSON.stringify(hidden) }, true));
+  assert.equal(contentError({ home_layout: JSON.stringify([...initialLayout].reverse()) }, true), undefined);
+  assert.equal(contentUrl("javascript:alert(1)"), "");
+  assert.equal(contentUrl("/documentation"), "/documentation");
   console.log("OK · миграции, календарь, заявка, очередь без писем, резерв, отмена и откат");
 } finally {
   await pool.end();

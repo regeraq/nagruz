@@ -5,7 +5,7 @@ import {
   siteContent, siteContacts, cookieSettings, personalDataConsents,
   commercialProposalFiles
 } from "@shared/schema";
-import { eq, and, desc, inArray, lt, sql, count, or, ilike } from "drizzle-orm";
+import { eq, and, desc, asc, inArray, lt, sql, count, or, ilike } from "drizzle-orm";
 import { randomInt } from "node:crypto";
 import { hashToken } from "./authCookies";
 
@@ -432,6 +432,7 @@ export class DrizzleStorage implements IStorage {
       const [submission] = await tx.insert(contactSubmissions).values({
         id: String(randomInt(1_000_000_000, 10_000_000_000)),
         name: data.name, phone: data.phone, email: data.email,
+        userId: consent.userId, productId: data.productId,
         company: data.company, message: data.message,
         // A stopped process can resume notification after the upload grace period.
         mailStatus: "pending", mailNextAt: new Date(Date.now() + 120_000),
@@ -701,12 +702,13 @@ export class DrizzleStorage implements IStorage {
       .orderBy(desc(orders.createdAt));
   }
 
-  async getOrdersPage(page: number, search: string) {
+  async getOrdersPage(page: number, search: string, status = "", oldest = false) {
     const pattern = `%${search}%`;
-    const filter = search ? or(ilike(orders.id, pattern), ilike(orders.customerName, pattern),
-      ilike(orders.customerEmail, pattern), ilike(orders.productId, pattern)) : undefined;
+    const filter = and(status ? eq(orders.paymentStatus, status) : undefined, search ? or(ilike(orders.id, pattern), ilike(orders.customerName, pattern),
+      ilike(orders.customerEmail, pattern), ilike(orders.productId, pattern)) : undefined);
+    const sort = oldest ? asc : desc;
     const [items, [summary]] = await Promise.all([
-      db.select().from(orders).where(filter).orderBy(desc(orders.createdAt), desc(orders.id))
+      db.select().from(orders).where(filter).orderBy(sort(orders.createdAt), sort(orders.id))
         .limit(25).offset((page-1)*25),
       db.select({ total: count(), pending: sql<number>`count(*) filter (where ${orders.paymentStatus}='pending')::int` })
         .from(orders).where(filter),
@@ -809,14 +811,15 @@ export class DrizzleStorage implements IStorage {
     };
   }
 
-  async getUsersPage(page: number, search: string) {
+  async getUsersPage(page: number, search: string, status = "", oldest = false) {
     const pattern = `%${search}%`;
-    const filter = search ? or(ilike(users.email, pattern), ilike(users.firstName, pattern),
-      ilike(users.lastName, pattern), ilike(users.phone, pattern)) : undefined;
+    const filter = and(status ? eq(users.role, status) : undefined, search ? or(ilike(users.email, pattern), ilike(users.firstName, pattern),
+      ilike(users.lastName, pattern), ilike(users.phone, pattern)) : undefined);
+    const sort = oldest ? asc : desc;
     const [items, [summary]] = await Promise.all([
       db.select({ id: users.id, email: users.email, firstName: users.firstName, lastName: users.lastName,
         role: users.role, isBlocked: users.isBlocked, createdAt: users.createdAt })
-        .from(users).where(filter).orderBy(desc(users.createdAt), desc(users.id))
+        .from(users).where(filter).orderBy(sort(users.createdAt), sort(users.id))
         .limit(25).offset((page-1)*25),
       db.select({ total: count() }).from(users).where(filter),
     ]);

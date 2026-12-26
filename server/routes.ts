@@ -1,3 +1,4 @@
+import { registerContentWorkspace } from "./services/contentWorkspace";
 import { drainContactMail } from "./services/contactMail";
 import { MAX_CONTACT_BYTES, MAX_CONTACT_FILES } from "@shared/schema";
 import { loadAnalytics } from "./services/analytics";
@@ -175,7 +176,7 @@ function parseAdvantagesFromDb(raw: unknown): Array<{ title: string; description
 function listParams(query: Record<string, unknown>) {
   const page = Math.max(1, Math.min(1_000_000, Math.trunc(Number(query.page)) || 1));
   const search = typeof query.q === "string" ? query.q.trim().slice(0, 200).replace(/[\\%_]/g, "\\$&") : "";
-  return { page, search };
+  return { page, search, status: typeof query.status === "string" ? query.status.slice(0,40) : "", oldest: query.sort === "oldest" };
 }
 
 export async function registerRoutes(app: Express): Promise<Server> {
@@ -292,7 +293,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Validate request body with better error handling
       let validatedData;
       try {
-        validatedData = insertContactSubmissionSchema.parse(req.body);
+        validatedData = insertContactSubmissionSchema.extend({
+          productId: z.string().trim().min(1).max(255).optional(),
+        }).parse(req.body);
       } catch (validationError: any) {
         if (validationError instanceof z.ZodError) {
           console.error("[Contact] Validation error:", validationError.errors);
@@ -1257,8 +1260,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/admin/orders", requireAdmin, async (req, res) => {
     try {
       if (req.query.page !== undefined) {
-        const { page, search } = listParams(req.query);
-        return void res.json({ success: true, ...await storage.getOrdersPage(page, search) });
+        const { page, search, status, oldest } = listParams(req.query);
+        return void res.json({ success: true, ...await storage.getOrdersPage(page, search, status, oldest) });
       }
       const orders = await storage.getAllOrders();
       res.json({ success: true, orders });
@@ -1787,55 +1790,31 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Get user's commercial proposals
   app.get("/api/auth/commercial-proposals", requireAuth, rateLimiters.general, async (req, res) => {
     try {
-      const payload = { userId: req.user!.id, email: req.user!.email, role: req.user!.role };
-
-      const userId = payload.userId;
-      
-      // Security: Limit number of proposals to prevent DoS
-      const MAX_PROPOSALS = 100;
-      
-      // Get all contact submissions where user has files
-      const { commercialProposalFiles } = await import("@shared/schema");
-      const { db } = await import("./db");
-      const { eq } = await import("drizzle-orm");
-      
-      // Get all files for this user (limit to prevent DoS)
-      const userFiles = await db
-        .select()
-        .from(commercialProposalFiles)
-        .where(eq(commercialProposalFiles.userId, userId))
-        .limit(MAX_PROPOSALS * 10); // Allow up to 10 files per proposal
-      
-      // Get unique proposal IDs
-      const proposalIds = [...new Set(userFiles.map(f => f.proposalId))].slice(0, MAX_PROPOSALS);
-      
-      // Get proposals with files
-      const { commercialProposalService } = await import("./services/commercial");
-      const proposals = await Promise.all(
-        proposalIds.map(async (proposalId) => {
-          const { proposal, files } = await commercialProposalService.getProposalWithFiles(proposalId);
-          if (!proposal) return null;
-          
-          // Security: Only return files owned by this user
-          const userFiles = files.filter(f => f.userId === userId);
-          
-          return {
-            ...proposal,
-            files: userFiles.map(f => ({
-              id: f.id,
-              fileName: f.fileName,
-              mimeType: f.mimeType,
-              fileSize: f.fileSize,
-              uploadedAt: f.uploadedAt,
-            })),
-          };
-        })
-      );
-
-      res.json({
-        success: true,
-        proposals: proposals.filter(p => p !== null),
-      });
+      // Legacy requests have no owner field. Only a file owned by the
+      // authenticated account can establish the link for those requests.
+      const { rows } = await pool.query(`
+        SELECT c.id, c.name, c.phone, c.email, c.company, c.message,
+               c.created_at AS "createdAt", c.product_id AS "productId",
+               p.name AS "productName", COALESCE(a.files, '[]'::json) AS files
+        FROM (
+          SELECT * FROM contact_submissions
+          WHERE user_id = $1 OR (user_id IS NULL AND id IN (
+            SELECT proposal_id FROM commercial_proposal_files WHERE user_id = $1
+          ))
+          ORDER BY created_at DESC, id DESC LIMIT 100
+        ) c
+        LEFT JOIN products p ON p.id = c.product_id
+        LEFT JOIN LATERAL (
+          SELECT json_agg(json_build_object(
+            'id', id, 'fileName', file_name, 'fileSize', file_size,
+            'mimeType', mime_type, 'uploadedAt', uploaded_at
+          ) ORDER BY uploaded_at, id) AS files
+          FROM commercial_proposal_files
+          WHERE user_id = $1 AND proposal_id = c.id
+        ) a ON true
+        ORDER BY c.created_at DESC, c.id DESC
+      `, [req.user!.id]);
+      res.json({ success: true, proposals: rows });
     } catch (error) {
       console.error("Error fetching commercial proposals:", error);
       res.status(500).json({ success: false, message: "Failed to fetch proposals" });
@@ -2805,8 +2784,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/admin/users", requireAdmin, async (req, res) => {
     try {
       if (req.query.page !== undefined) {
-        const { page, search } = listParams(req.query);
-        return void res.json({ success: true, ...await storage.getUsersPage(page, search) });
+        const { page, search, status, oldest } = listParams(req.query);
+        return void res.json({ success: true, ...await storage.getUsersPage(page, search, status, oldest) });
       }
       const users = await storage.getAllUsers();
       res.json({ success: true, users: redactUsers(users) });
@@ -3086,14 +3065,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // ADMIN: Get Contact Submissions
   app.get("/api/admin/contacts", requireAdmin, async (req, res) => {
     try {
-      const { page } = listParams(req.query);
+      const { page, search, status, oldest } = listParams(req.query);
       const size = 25;
       const { rows } = await pool.query(`
         SELECT c.id,c.name,c.phone,c.email,c.company,c.message,c.created_at AS "createdAt",
           c.mail_status AS "mailStatus",c.mail_attempts AS "mailAttempts",c.mail_next_at AS "mailNextAt",
           (SELECT count(*)::int FROM commercial_proposal_files f WHERE f.proposal_id=c.id) AS "fileCount"
-        FROM contact_submissions c ORDER BY c.created_at DESC,c.id DESC LIMIT $1 OFFSET $2`,
-        [size+1,(page-1)*size]);
+        FROM contact_submissions c
+        WHERE ($3 = '' OR concat_ws(' ',c.name,c.company,c.phone,c.email,c.message) ILIKE $3)
+          AND ($4 = '' OR c.mail_status = $4)
+        ORDER BY ${oldest ? "c.created_at ASC,c.id ASC" : "c.created_at DESC,c.id DESC"} LIMIT $1 OFFSET $2`,
+        [size+1,(page-1)*size,search ? "%" + search + "%" : "", status]);
       res.json({ success: true, contacts: rows.slice(0,size), hasMore: rows.length > size });
     } catch (error) {
       console.error("Get contacts error:", error);
@@ -3316,6 +3298,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.status(500).json({ success: false, message: "Failed to update setting" });
     }
   });
+
+  registerContentWorkspace(app);
 
   // PUBLIC: Get Site Content (for displaying dynamic content)
   app.get("/api/content", rateLimiters.general, async (_req, res) => {
