@@ -1,81 +1,55 @@
-import { Breadcrumbs } from "@/components/breadcrumbs";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Accordion,
-  AccordionContent,
-  AccordionItem,
-  AccordionTrigger,
-} from "@/components/ui/accordion";
-import { useSiteContent } from "@/hooks/useSiteContent";
+import { useState } from "react";
 import { Link } from "wouter";
+import { Search } from "lucide-react";
+import { PublicIntro } from "@/components/public-intro";
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { useSiteContent } from "@/hooks/useSiteContent";
 
 export default function FAQ() {
   const { t, faq } = useSiteContent();
-  const faqData = faq("faq_items");
-  const categories = Array.from(new Set(faqData.map((item) => item.category)));
+  const [query, setQuery] = useState("");
+  const needle = query.trim().toLowerCase();
+  const matches = faq("faq_items").filter(({ category, question, answer }) =>
+    [category, question, answer].some(text => text.toLowerCase().includes(needle)),
+  );
+  const categories = Array.from(new Set(matches.map(item => item.category)));
 
   return (
-    <div className="vk-info min-h-screen pt-20">
-      <div className="max-w-4xl mx-auto px-4 sm:px-6 md:px-8 py-8 sm:py-10 md:py-12">
-        <Breadcrumbs items={[{ label: t("faq_crumb") }]} className="mb-6 sm:mb-8" />
-
-        <div className="vk-section-head">
-          <div className="vk-caption mb-4">
-            {t("faq_badge")}
-          </div>
-          <h1 className="mb-4">
-            <span>{t("faq_title")}</span>
-          </h1>
-          <p className="text-base sm:text-lg text-muted-foreground px-2">
-            {t("faq_subtitle")}
-          </p>
+    <main className="vk-info vk-public vk-faq">
+      <PublicIntro crumb={t("faq_crumb")} badge={t("faq_badge")} title={t("faq_title")} lead={t("faq_subtitle")} />
+      <div className="vk-split vk-search">
+        <p role="status">Найдено вопросов <strong>{matches.length}</strong></p>
+        <div className="relative">
+          <Search size={18} className="absolute left-4 top-4 text-muted-foreground" />
+          <Input type="search" className="pl-12 h-12" aria-label="Поиск по вопросам и ответам"
+            placeholder="Найти ответ" value={query} onChange={event => setQuery(event.target.value)} />
         </div>
-
-        <div className="space-y-4 sm:space-y-6">
-          {categories.map((category) => {
-            const categoryItems = faqData.filter((item) => item.category === category);
-            return (
-              <Card key={category}>
-                <CardHeader>
-                  <CardTitle>{category}</CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <Accordion type="single" collapsible className="w-full">
-                    {categoryItems.map((item, index) => (
-                      <AccordionItem
-                        key={index}
-                        value={`item-${category}-${index}`}
-                        className="border-b"
-                      >
-                        <AccordionTrigger className="text-left font-medium">
-                          {item.question}
-                        </AccordionTrigger>
-                        <AccordionContent className="text-muted-foreground leading-relaxed">
-                          {item.answer}
-                        </AccordionContent>
-                      </AccordionItem>
-                    ))}
-                  </Accordion>
-                </CardContent>
-              </Card>
-            );
-          })}
-        </div>
-
-        <Card className="mt-8 sm:mt-10 md:mt-12  bg-primary/5 border-primary/20">
-          <CardContent className="pt-6">
-            <div className="text-center">
-              <h3 className="font-semibold mb-2">{t("faq_cta_title")}</h3>
-              <p className="text-sm text-muted-foreground mb-4">
-                {t("faq_cta_text")}
-              </p>
-              <Link href="/contacts#contact" className="text-primary hover:underline font-medium">
-                {t("faq_cta_button")}
-              </Link>
-            </div>
-          </CardContent>
-        </Card>
       </div>
-    </div>
+      {!matches.length && needle && <div className="flex items-center flex-wrap gap-4 mb-8">
+        Попробуйте другое слово.<Button variant="outline" onClick={() => setQuery("")}>Сбросить поиск</Button>
+      </div>}
+      {categories.map(category => (
+        <section key={category} className="vk-split">
+          <h2>{category}</h2>
+          <Accordion type="single" collapsible>
+            {matches.filter(item => item.category === category).map(item => (
+              <AccordionItem key={item.question} value={item.question}>
+                <AccordionTrigger className="text-left gap-4 text-base sm:text-lg">{item.question}</AccordionTrigger>
+                <AccordionContent className="text-muted-foreground text-base leading-relaxed whitespace-pre-line">{item.answer}</AccordionContent>
+              </AccordionItem>
+            ))}
+          </Accordion>
+        </section>
+      ))}
+      <section className="vk-split">
+        <h2>{t("faq_cta_title")}</h2>
+        <div>
+          <p className="mb-5 text-muted-foreground">{t("faq_cta_text")}</p>
+          <Button size="lg" asChild><Link href="/contacts#contact">{t("faq_cta_button")}</Link></Button>
+        </div>
+      </section>
+    </main>
   );
 }

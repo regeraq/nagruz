@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from "react";
+import { createContext, useContext, useCallback, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   getContentFallback,
@@ -8,6 +8,10 @@ import {
   parseStatLines,
   parseTitleDescLines,
 } from "@shared/content-catalog";
+
+import { contentUrl, readLayout, type ContentChanges } from "@shared/content-workspace";
+
+export const ContentPreview = createContext<ContentChanges | null>(null);
 
 type ContentRow = { key: string; value?: string | null };
 
@@ -22,6 +26,7 @@ export function useSiteContent() {
     staleTime: 60 * 1000,
   });
 
+  const preview = useContext(ContentPreview);
   const map = useMemo(() => {
     const m = new Map<string, string>();
     for (const row of data?.content || []) {
@@ -29,8 +34,12 @@ export function useSiteContent() {
         m.set(row.key, String(row.value));
       }
     }
+    if (preview) {
+      m.clear();
+      for (const [key, value] of Object.entries(preview)) if (value.trim()) m.set(key, value);
+    }
     return m;
-  }, [data]);
+  }, [data, preview]);
 
   const t = useCallback(
     (key: string, vars?: Record<string, string | number | undefined | null>) => {
@@ -45,5 +54,10 @@ export function useSiteContent() {
   const stats = useCallback((key: string) => parseStatLines(t(key)), [t]);
   const faq = useCallback((key: string) => parseFaqText(t(key)), [t]);
 
-  return { t, lines, pairs, stats, faq, map };
+  const sectionOrder = useMemo(() => [
+    "hero", ...readLayout(map.get("home_layout")).filter(row => row.visible).map(row => row.id), "contact",
+  ], [map]);
+  const sectionVisible = useCallback((id: string) => sectionOrder.includes(id), [sectionOrder]);
+  return { t, lines, pairs, stats, faq, map, sectionOrder, sectionVisible,
+    aboutImage: contentUrl(t("about_image")), aboutLink: contentUrl(t("about_link")), preview: !!preview };
 }

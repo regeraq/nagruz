@@ -1,37 +1,18 @@
-import { Card, CardContent } from "@/components/ui/card";
-import { AlertCircle, Home } from "lucide-react";
+import { ArrowRight } from "lucide-react";
+import { Link } from "wouter";
 import { Button } from "@/components/ui/button";
-import { useLocation } from "wouter";
 import { useSiteContent } from "@/hooks/useSiteContent";
 
 export default function NotFound() {
-  const [, setLocation] = useLocation();
   const { t } = useSiteContent();
-  
   return (
-    <div className="min-h-screen w-full bg-background">
-      <div className="flex items-center justify-center min-h-[calc(100vh-80px)] px-4 pt-20">
-        <Card className="w-full max-w-md">
-          <CardContent className="pt-6 text-center">
-            <div className="flex flex-col items-center mb-6">
-              <AlertCircle className="h-16 w-16 text-destructive mb-4" />
-              <h1 className="text-3xl font-bold mb-2">{t("error_404_code")}</h1>
-              <h2 className="text-xl font-semibold text-muted-foreground mb-4">
-                {t("error_404_title")}
-              </h2>
-            </div>
-
-            <p className="text-sm text-muted-foreground mb-6">
-              {t("error_404_text")}
-            </p>
-            
-            <Button onClick={() => setLocation("/")} className="w-full">
-              <Home className="mr-2 h-4 w-4" />
-              {t("error_404_button")}
-            </Button>
-          </CardContent>
-        </Card>
+    <main className="vk-info vk-missing">
+      <strong>{t("error_404_code")}</strong>
+      <div>
+        <h1>{t("error_404_title")}</h1>
+        <p>{t("error_404_text")}</p>
+        <Button size="lg" asChild><Link href="/">{t("error_404_button")} <ArrowRight /></Link></Button>
       </div>
-    </div>
+    </main>
   );
 }

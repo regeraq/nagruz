@@ -4,7 +4,7 @@ import { useLocation } from "wouter";
 export default function Documentation() {
   const [, setLocation] = useLocation();
   useEffect(() => {
-    setLocation("/#documentation");
+    setLocation(`/${window.location.search}#documentation`, { replace: true });
   }, [setLocation]);
   return null;
 }

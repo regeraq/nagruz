@@ -3,6 +3,9 @@ function orderLabel(count: number) {
   return form === "one" ? "заказ" : form === "few" ? "заказа" : "заказов";
 }
 
+import "./profile.css";
+import { PaymentModal } from "@/components/payment-modal";
+import type { Product } from "@shared/schema";
 import { clearLegacyTokens, logoutSession } from "@/lib/auth";
 import { useState, useEffect, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -23,9 +26,9 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 import { Progress } from "@/components/ui/progress";
-import { 
-  User, Package, Heart, Bell, Settings, Edit2, Save, X, CheckCircle2, 
-  XCircle, Clock, Trash2, ShoppingCart, Plus, Minus, Shield, 
+import {
+  User, Package, Heart, Bell, Settings, Edit2, Save, X, CheckCircle2,
+  XCircle, Clock, Trash2, ShoppingCart, Shield,
   Calendar, Award, LogOut,
   Eye, EyeOff, Mail, Phone, Lock, ChevronRight, ListChecks,
   Download, FileText, AlertTriangle, CheckCheck, Star, Zap,
@@ -65,13 +68,20 @@ interface NotificationPreferences {
   push: boolean;
 }
 
-interface Product {
+interface Inquiry {
   id: string;
-  name: string;
-  price: string;
-  stock: number;
-  description: string;
-  specifications: string;
+  company: string;
+  createdAt: string;
+  message: string;
+  productName?: string;
+  productId?: string;
+  files: { id: string; fileName: string; fileSize: number; uploadedAt: string }[];
+}
+
+function inquiryLink(productId?: string) {
+  const params = new URLSearchParams({ inquiry: "1" });
+  if (productId) params.set("device", productId);
+  return "/?" + params + "#contact";
 }
 
 const profileSchema = z.object({
@@ -85,20 +95,30 @@ type ProfileForm = z.infer<typeof profileSchema>;
 export default function Profile() {
   const [, setLocation] = useLocation();
   const [isEditing, setIsEditing] = useState(false);
-  const [buyDialog, setBuyDialog] = useState(false);
-  const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
-  const [quantity, setQuantity] = useState(1);
-  const [addToFav, setAddToFav] = useState(false);
+  const [checkout, setCheckout] = useState<{ product: Product; quantity: number }>();
+  const [orderSearch, setOrderSearch] = useState("");
+  const [inquirySearch, setInquirySearch] = useState("");
+  const [onlyUnread, setOnlyUnread] = useState(false);
   const [orderFilter, setOrderFilter] = useState("all");
   const [orderSort, setOrderSort] = useState("newest");
   const [showPasswordDialog, setShowPasswordDialog] = useState(false);
   const [passwordForm, setPasswordForm] = useState({ current: "", new: "", confirm: "" });
   const [showCurrentPassword, setShowCurrentPassword] = useState(false);
   const [showNewPassword, setShowNewPassword] = useState(false);
-  const [activeTab, setActiveTab] = useState("overview");
+  const [activeTab, selectTab] = useState("overview");
+  const setActiveTab = (next: string) => {
+    selectTab(next);
+    requestAnimationFrame(() => {
+      const tabs = document.querySelector(".vk-account-tabs");
+      tabs?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      if (tabs && (tabs.getBoundingClientRect().top < 80 || window.innerWidth < 768)) {
+        tabs.scrollIntoView({ block: "start" });
+      }
+    });
+  };
   const [showDeleteAccountDialog, setShowDeleteAccountDialog] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState("");
-  
+
   // Avatar upload
   const [avatarDialogOpen, setAvatarDialogOpen] = useState(false);
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
@@ -120,107 +140,47 @@ export default function Profile() {
     refetch: refetchUser,
   } = useCurrentUser();
 
-  const { data: orders = [] } = useQuery({
-    queryKey: ["/api/orders/user"],
-    queryFn: async () => {
-      const res = await fetch("/api/orders/user", {
-        
-        credentials: "include",
-      });
-      if (!res.ok) return [];
-      return res.json();
-    },
-    enabled: !!userData,
+  const accountQueries = { enabled: !!userData, staleTime: 0 };
+  const orderQuery = useQuery<any[]>({ queryKey: ["/api/orders/user"], ...accountQueries });
+  const favoriteQuery = useQuery<any[]>({ queryKey: ["/api/favorites"], ...accountQueries });
+  const notificationQuery = useQuery<any[]>({ queryKey: ["/api/notifications"], ...accountQueries });
+  const inquiryQuery = useQuery<{ proposals: Inquiry[] }>({
+    queryKey: ["/api/auth/commercial-proposals"], ...accountQueries,
   });
-
-  const { data: favorites = [] } = useQuery({
-    queryKey: ["/api/favorites"],
-    queryFn: async () => {
-      const res = await fetch("/api/favorites", {
-        
-        credentials: "include",
-      });
-      if (!res.ok) return [];
-      return res.json();
-    },
-    enabled: !!userData,
+  const orders = orderQuery.data ?? [];
+  const favorites = favoriteQuery.data ?? [];
+  const notifications = notificationQuery.data ?? [];
+  const commercialProposals = inquiryQuery.data?.proposals ?? [];
+  const matchingProposals = commercialProposals.filter(item =>
+    [item.id, item.company, item.message, item.productName, ...item.files.map(file => file.fileName)]
+      .join(" ").toLowerCase().includes(inquirySearch.trim().toLowerCase()));
+  const securityOpen = !!userData && activeTab === "security";
+  const sessionQuery = useQuery<{ sessions: SessionInfo[] }>({
+    queryKey: ["/api/auth/sessions"], enabled: securityOpen, staleTime: 0,
   });
-
-  const { data: notifications = [] } = useQuery({
-    queryKey: ["/api/notifications"],
-    queryFn: async () => {
-      const res = await fetch("/api/notifications", {
-        
-        credentials: "include",
-      });
-      if (!res.ok) return [];
-      return res.json();
-    },
-    enabled: !!userData,
+  const sessions = sessionQuery.data?.sessions ?? [];
+  const consentQuery = useQuery<{ consents: ConsentInfo[] }>({
+    queryKey: ["/api/auth/consents"], enabled: securityOpen, staleTime: 0,
   });
-
-  const { data: commercialProposalsData } = useQuery({
-    queryKey: ["/api/auth/commercial-proposals"],
-    queryFn: async () => {
-      const res = await fetch("/api/auth/commercial-proposals", {
-        
-        credentials: "include",
-      });
-      if (!res.ok) return { success: false, proposals: [] };
-      return res.json();
-    },
-    enabled: !!userData,
+  const consents = consentQuery.data?.consents ?? [];
+  const preferencesQuery = useQuery<{ preferences: NotificationPreferences }>({
+    queryKey: ["/api/auth/notification-preferences"], enabled: !!userData && activeTab === "settings",
   });
+  const prefsData = preferencesQuery.data;
+  const queries = {
+    orders: [orderQuery], favorites: [favoriteQuery], notifications: [notificationQuery],
+    proposals: [inquiryQuery], security: [sessionQuery, consentQuery], settings: [preferencesQuery],
+    overview: [orderQuery, inquiryQuery, favoriteQuery, notificationQuery],
+  };
+  const currentQueries = queries[activeTab as keyof typeof queries] || [];
+  const pending = currentQueries.some(q => q.isLoading);
+  const failed = currentQueries.filter(q => q.isError);
+  const beginEditing = () => {
+    setActiveTab("overview");
+    setIsEditing(true);
+    requestAnimationFrame(() => document.getElementById("firstName")?.focus());
+  };
 
-  const commercialProposals = commercialProposalsData?.proposals || [];
-
-  // Sessions (active devices)
-  const { data: sessionsData } = useQuery<{ success: boolean; sessions: SessionInfo[] }>({
-    queryKey: ["/api/auth/sessions"],
-    queryFn: async () => {
-      const res = await fetch("/api/auth/sessions", {
-        
-        credentials: "include",
-      });
-      if (!res.ok) return { success: false, sessions: [] };
-      return res.json();
-    },
-    enabled: !!userData,
-  });
-  const sessions: SessionInfo[] = sessionsData?.sessions || [];
-
-  // Personal data consents (152-ФЗ)
-  const { data: consentsData } = useQuery<{ success: boolean; consents: ConsentInfo[] }>({
-    queryKey: ["/api/auth/consents"],
-    queryFn: async () => {
-      const res = await fetch("/api/auth/consents", {
-        
-        credentials: "include",
-      });
-      if (!res.ok) return { success: false, consents: [] };
-      return res.json();
-    },
-    enabled: !!userData,
-  });
-  const consents: ConsentInfo[] = consentsData?.consents || [];
-
-  // Notification preferences
-  const { data: prefsData } = useQuery<{ success: boolean; preferences: NotificationPreferences }>({
-    queryKey: ["/api/auth/notification-preferences"],
-    queryFn: async () => {
-      const res = await fetch("/api/auth/notification-preferences", {
-        credentials: "include",
-      });
-      if (!res.ok) {
-        return {
-          success: false,
-          preferences: { orders: true, promotions: false, news: true, email: true, push: false },
-        };
-      }
-      return res.json();
-    },
-    enabled: !!userData,
-  });
   const notifPrefs: NotificationPreferences = prefsData?.preferences || {
     orders: true,
     promotions: false,
@@ -234,20 +194,20 @@ export default function Profile() {
     if (!userData) return 0;
     let completed = 0;
     const total = 5;
-    
+
     if (userData.email) completed++;
     if (userData.firstName) completed++;
     if (userData.lastName) completed++;
     if (userData.phone) completed++;
     if (userData.isEmailVerified) completed++;
-    
+
     return Math.round((completed / total) * 100);
   }, [userData]);
 
   // Calculate total spent
   const totalSpent = useMemo(() => {
     return orders.reduce((sum: number, order: any) => {
-      if (order.paymentStatus === 'paid' || order.paymentStatus === 'delivered') {
+      if (["paid","processing","shipped","delivered"].includes(order.paymentStatus)) {
         return sum + parseFloat(order.finalAmount || 0);
       }
       return sum;
@@ -307,7 +267,7 @@ export default function Profile() {
     },
     onError: (error: Error) => {
       let errorMsg = error.message;
-      
+
       if (errorMsg && errorMsg.includes(": {")) {
         try {
           const jsonPart = errorMsg.substring(errorMsg.indexOf("{"));
@@ -315,124 +275,10 @@ export default function Profile() {
           errorMsg = parsed.message || errorMsg;
         } catch (e) {}
       }
-      
+
       toast({
         title: "Ошибка",
         description: errorMsg,
-        variant: "destructive",
-      });
-    },
-  });
-
-  const createOrder = useMutation({
-    mutationFn: async (productId: string) => {
-      if (!userData || !selectedProduct) {
-        throw new Error("Данные пользователя или товара недоступны");
-      }
-
-
-      let customerName = "Покупатель";
-      const firstName = userData.firstName?.trim() || "";
-      const lastName = userData.lastName?.trim() || "";
-      const fullName = `${firstName} ${lastName}`.trim();
-      
-      if (fullName && fullName.length >= 2) {
-        customerName = fullName;
-      } else {
-        const emailLocalPart = userData.email.split("@")[0] || "";
-        if (emailLocalPart && emailLocalPart.length >= 2) {
-          customerName = emailLocalPart;
-        }
-      }
-      
-      let customerPhone = "+7 (900) 000-00-00";
-      const userPhone = userData.phone?.trim() || "";
-      const phoneDigits = userPhone.replace(/\D/g, "");
-      if (phoneDigits.length >= 10) {
-        customerPhone = userPhone;
-      }
-      const res = await fetch("/api/orders", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        credentials: "include",
-        body: JSON.stringify({
-          productId,
-          quantity,
-          paymentMethod: "Банковская карта",
-          customerName,
-          customerEmail: userData.email,
-          customerPhone,
-          consentPersonalData: true,
-        }),
-      });
-
-      if (!res.ok) {
-        const error = await res.json();
-        throw new Error(error.message || "Ошибка при создании заказа");
-      }
-
-      return res.json();
-    },
-    onSuccess: (data) => {
-      if (addToFav && selectedProduct) {
-        addFavorite.mutate(selectedProduct.id);
-      }
-      queryClient.invalidateQueries({ queryKey: ["/api/orders/user"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/products"] });
-      setBuyDialog(false);
-      setQuantity(1);
-      setAddToFav(false);
-      toast({
-        title: "Заказ создан",
-        description: `Заказ #${data.order.id.slice(0, 8)} успешно создан`,
-      });
-    },
-    onError: (error: Error) => {
-      let errorMsg = error.message;
-      
-      if (errorMsg && errorMsg.includes(": {")) {
-        try {
-          const jsonPart = errorMsg.substring(errorMsg.indexOf("{"));
-          const parsed = JSON.parse(jsonPart);
-          errorMsg = parsed.message || errorMsg;
-        } catch (e) {}
-      }
-      
-      toast({
-        title: "Ошибка оформления",
-        description: errorMsg,
-        variant: "destructive",
-      });
-    },
-  });
-
-  const addFavorite = useMutation({
-    mutationFn: async (productId: string) => {
-      const res = await fetch("/api/favorites", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        credentials: "include",
-        body: JSON.stringify({ productId }),
-      });
-
-      if (!res.ok) throw new Error("Ошибка при добавлении в избранное");
-      return res.json();
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/favorites"] });
-      toast({
-        title: "Добавлено в избранное",
-        description: "Товар добавлен в вашу коллекцию",
-      });
-    },
-    onError: () => {
-      toast({
-        title: "Ошибка",
-        description: "Не удалось добавить товар в избранное",
         variant: "destructive",
       });
     },
@@ -442,7 +288,7 @@ export default function Profile() {
     mutationFn: async (productId: string) => {
       const res = await fetch(`/api/favorites/${productId}`, {
         method: "DELETE",
-        
+
         credentials: "include",
       });
 
@@ -469,7 +315,7 @@ export default function Profile() {
     mutationFn: async (id: string) => {
       const res = await fetch(`/api/notifications/${id}`, {
         method: "DELETE",
-        
+
         credentials: "include",
       });
 
@@ -496,7 +342,7 @@ export default function Profile() {
     mutationFn: async () => {
       const res = await fetch("/api/notifications/clear", {
         method: "POST",
-        
+
         credentials: "include",
       });
 
@@ -523,7 +369,7 @@ export default function Profile() {
     mutationFn: async (id: string) => {
       const res = await fetch(`/api/notifications/${id}/read`, {
         method: "PATCH",
-        
+
         credentials: "include",
       });
 
@@ -636,7 +482,7 @@ export default function Profile() {
     mutationFn: async () => {
       const res = await fetch("/api/auth/resend-verification", {
         method: "POST",
-        
+
         credentials: "include",
       });
       if (!res.ok) {
@@ -661,7 +507,7 @@ export default function Profile() {
     mutationFn: async (orderId: string) => {
       const res = await fetch(`/api/orders/${orderId}/cancel`, {
         method: "POST",
-        
+
         credentials: "include",
       });
       if (!res.ok) {
@@ -681,54 +527,6 @@ export default function Profile() {
   });
 
   // Repeat order
-  const repeatOrder = useMutation({
-    mutationFn: async (order: any) => {
-      if (!userData) throw new Error("Нет данных пользователя");
-      let customerName = "Покупатель";
-      const fn = (userData.firstName || "").trim();
-      const ln = (userData.lastName || "").trim();
-      const full = `${fn} ${ln}`.trim();
-      if (full.length >= 2) customerName = full;
-      else {
-        const local = userData.email.split("@")[0] || "";
-        if (local.length >= 2) customerName = local;
-      }
-      const phone = (userData.phone || "").replace(/\D/g, "").length >= 10
-        ? userData.phone!
-        : "+7 (900) 000-00-00";
-      const res = await fetch("/api/orders", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({
-          productId: order.productId,
-          quantity: order.quantity || 1,
-          paymentMethod: order.paymentMethod || "Банковская карта",
-          customerName,
-          customerEmail: userData.email,
-          customerPhone: phone,
-          consentPersonalData: true,
-        }),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.message || "Не удалось повторить заказ");
-      }
-      return res.json();
-    },
-    onSuccess: (data: any) => {
-      queryClient.invalidateQueries({ queryKey: ["/api/orders/user"] });
-      toast({
-        title: "Заказ создан",
-        description: `Новый заказ #${data?.order?.id?.slice(0, 8) || ""}`,
-      });
-    },
-    onError: (e: Error) => {
-      toast({ title: "Ошибка", description: e.message, variant: "destructive" });
-    },
-  });
-
-  // Revoke single session
   const revokeSession = useMutation({
     mutationFn: async (sessionId: string) => {
       // Используем общий apiRequest: он добавляет Authorization, CSRF и корректно
@@ -818,7 +616,7 @@ export default function Profile() {
         `/api/auth/consents/${encodeURIComponent(consentType)}/revoke`,
         {
           method: "POST",
-          
+
           credentials: "include",
         },
       );
@@ -904,7 +702,7 @@ export default function Profile() {
   // Export user data as JSON
   const handleExportData = () => {
     if (!userData) return;
-    
+
     const exportData = {
       profile: {
         id: userData.id,
@@ -1018,45 +816,6 @@ export default function Profile() {
     setIsEditing(false);
   };
 
-  const handleBuy = (product: Product) => {
-    if (product.stock <= 0) {
-      toast({
-        title: "Товар недоступен",
-        description: `${product.name} полностью распродан`,
-        variant: "destructive",
-      });
-      return;
-    }
-    setSelectedProduct(product);
-    setBuyDialog(true);
-    setQuantity(1);
-    setAddToFav(false);
-  };
-
-  const handleBuyConfirm = () => {
-    if (!selectedProduct) return;
-    if (selectedProduct.stock <= 0) {
-      toast({
-        title: "Товар недоступен",
-        description: `К сожалению, ${selectedProduct.name} полностью распродан`,
-        variant: "destructive",
-      });
-      setBuyDialog(false);
-      return;
-    }
-    if (quantity > selectedProduct.stock) {
-      toast({
-        title: "Недостаточно товара",
-        description: `Доступно только ${selectedProduct.stock} шт.`,
-        variant: "destructive",
-      });
-      return;
-    }
-    if (quantity > 0) {
-      createOrder.mutate(selectedProduct.id);
-    }
-  };
-
   const handlePasswordChange = () => {
     if (!passwordForm.new || passwordForm.new.length < 8) {
       toast({
@@ -1094,8 +853,8 @@ export default function Profile() {
   };
 
   const filteredOrders = orders.filter((order: any) => {
-    if (orderFilter === "all") return true;
-    return order.paymentStatus === orderFilter;
+    return (orderFilter === "all" || order.paymentStatus === orderFilter) &&
+      [order.id, order.productName, order.productId].join(" ").toLowerCase().includes(orderSearch.trim().toLowerCase());
   });
 
   const sortedOrders = [...filteredOrders].sort((a: any, b: any) => {
@@ -1161,8 +920,8 @@ export default function Profile() {
             </div>
             <h2 className="text-2xl font-bold mb-2">Требуется авторизация</h2>
             <p className="text-muted-foreground mb-6">Пожалуйста, войдите в систему для доступа к профилю</p>
-            <Button 
-              onClick={() => setLocation("/login")} 
+            <Button
+              onClick={() => setLocation("/login")}
               className="w-full bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700"
             >
               Войти в аккаунт
@@ -1192,7 +951,10 @@ export default function Profile() {
     return configs[status] || { label: status, color: "text-gray-600", bgColor: "bg-gray-100", icon: Clock };
   };
 
-  const unreadNotifications = notifications.filter((n: any) => !n.isRead).length;
+  const unread = notifications.filter(n => !n.isRead);
+  const unreadNotifications = unread.length;
+  const lastOrder = orders[0];
+  const lastInquiry = commercialProposals[0];
 
   return (
     <div className="vk-profile min-h-screen bg-background">
@@ -1222,26 +984,29 @@ export default function Profile() {
             <p className="mt-4 text-muted-foreground">С {format(new Date(userData.createdAt), "MMMM yyyy", { locale: ru })}</p>
           </div>
           <div className="vk-account-actions">
-            <Button onClick={()=>setIsEditing(true)}><Edit2 size={16} className="mr-2"/>Редактировать</Button>
+            <Button onClick={beginEditing}><Edit2 size={16} className="mr-2"/>Редактировать</Button>
             <Button variant="ghost" onClick={handleLogout}><LogOut size={16} className="mr-2"/>Выйти</Button>
           </div>
         </aside>
         <div className="min-w-0">
           <div className="vk-account-summary">
             <button onClick={()=>setActiveTab("orders")}>
-              <span>Покупки</span><strong>{totalSpent.toLocaleString("ru-RU")} ₽</strong>
-              <small>{orders.length} {orderLabel(orders.length)} · Ожидают оплаты {orders.filter((o: {paymentStatus: string})=>o.paymentStatus==="pending").length}</small>
+              <span>Сумма покупок</span><strong>{orderQuery.data ? totalSpent.toLocaleString("ru-RU") + " ₽" : "—"}</strong>
+              <small>{orderQuery.data ? orders.length + " " + orderLabel(orders.length) : "К заказам"}</small>
             </button>
-            <button onClick={()=>setActiveTab("favorites")}><span>Избранное</span><strong>{favorites.length}</strong><small>К моделям →</small></button>
-            <button onClick={()=>setActiveTab("notifications")}><span>Уведомления</span><strong>{unreadNotifications}</strong><small>{unreadNotifications ? "Непрочитанные" : "Нет новых"}</small></button>
+            <button onClick={()=>setActiveTab("proposals")}><span>Заявки и КП</span>
+              <strong>{inquiryQuery.data ? commercialProposals.length === 100 ? "100+" : commercialProposals.length : "—"}</strong>
+              <small>История и файлы</small></button>
+            <button onClick={()=>setActiveTab("notifications")}><span>Уведомления</span>
+              <strong>{notificationQuery.data ? unreadNotifications : "—"}</strong><small>Непрочитанные</small></button>
           </div>
           <Tabs value={activeTab} onValueChange={setActiveTab} className="vk-account-tabs">
             <TabsList aria-label="Личный кабинет">
                   {[
-                    { value: "overview", icon: User, label: "Профиль", shortLabel: "Профиль" },
+                    { value: "overview", icon: User, label: "Профиль", shortLabel: "Обзор" },
                     { value: "orders", icon: Package, label: "Заказы", shortLabel: "Заказы", badge: orders.length },
                     { value: "favorites", icon: Heart, label: "Избранное", shortLabel: "Избранное", badge: favorites.length },
-                    { value: "proposals", icon: FileText, label: "Коммерческие предложения", shortLabel: "Предложения", badge: commercialProposals.length },
+                    { value: "proposals", icon: FileText, label: "Заявки и коммерческие предложения", shortLabel: "Заявки и КП" },
                     { value: "notifications", icon: Bell, label: "Уведомления", shortLabel: "Уведомления", badge: unreadNotifications },
                     { value: "security", icon: Shield, label: "Безопасность", shortLabel: "Защита" },
                     { value: "settings", icon: Settings, label: "Настройки", shortLabel: "Настройки" },
@@ -1259,6 +1024,12 @@ export default function Profile() {
                   ))}
             </TabsList>
 
+            {pending && <p role="status" className="py-4 text-muted-foreground">Загружаем данные…</p>}
+            {failed.length > 0 && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 py-4">
+              Часть данных недоступна.
+              <Button variant="outline" onClick={()=>failed.forEach(q=>void q.refetch())}>Попробовать снова</Button>
+            </div>}
+            {(activeTab === "overview" || (!pending && !failed.length)) && <>
             {/* Profile Tab */}
             <TabsContent value="overview" className="space-y-6 mt-0">
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -1273,10 +1044,10 @@ export default function Profile() {
                           </div>
                           Личные данные
                         </CardTitle>
-                        <CardDescription>Управление информацией профиля</CardDescription>
+                        <CardDescription>Для автозаполнения заявок и заказов</CardDescription>
                       </div>
                       {!isEditing && (
-                        <Button variant="ghost" size="sm" onClick={() => setIsEditing(true)}>
+                        <Button variant="ghost" size="sm" aria-label="Изменить личные данные" onClick={beginEditing}>
                           <Edit2 className="w-4 h-4" />
                         </Button>
                       )}
@@ -1431,74 +1202,22 @@ export default function Profile() {
                   </CardContent>
                 </Card>
 
-                {/* Quick Actions Card */}
-                <Card className="border-0 shadow-xl bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl">
-                  <CardHeader className="pb-4">
-                    <CardTitle className="text-xl flex items-center gap-2">
-                      <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-violet-500 to-purple-500 flex items-center justify-center">
-                        <Zap className="w-4 h-4 text-white" />
-                      </div>
-                      Быстрые действия
-                    </CardTitle>
-                  </CardHeader>
-                  <CardContent className="space-y-3">
-                    <Button
-                      variant="outline"
-                      className="w-full justify-start h-14 hover:bg-blue-50 dark:hover:bg-blue-950/30 hover:border-blue-300 group"
-                      onClick={() => setActiveTab("orders")}
-                    >
-                      <div className="w-10 h-10 rounded-xl bg-blue-100 dark:bg-blue-900/30 flex items-center justify-center mr-3 group-hover:scale-110 transition-transform">
-                        <Package className="w-5 h-5 text-blue-600 dark:text-blue-400" />
-                      </div>
-                      <div className="text-left">
-                        <p className="font-medium">Мои заказы</p>
-                        <p className="text-xs text-muted-foreground">{orders.length} заказов</p>
-                      </div>
-                      <ChevronRight className="w-4 h-4 ml-auto text-muted-foreground" />
-                    </Button>
-
-                    <Button
-                      variant="outline"
-                      className="w-full justify-start h-14 hover:bg-pink-50 dark:hover:bg-pink-950/30 hover:border-pink-300 group"
-                      onClick={() => setActiveTab("favorites")}
-                    >
-                      <div className="w-10 h-10 rounded-xl bg-pink-100 dark:bg-pink-900/30 flex items-center justify-center mr-3 group-hover:scale-110 transition-transform">
-                        <Heart className="w-5 h-5 text-pink-600 dark:text-pink-400" />
-                      </div>
-                      <div className="text-left">
-                        <p className="font-medium">Избранное</p>
-                        <p className="text-xs text-muted-foreground">{favorites.length} товаров</p>
-                      </div>
-                      <ChevronRight className="w-4 h-4 ml-auto text-muted-foreground" />
-                    </Button>
-
-                    <Button
-                      variant="outline"
-                      className="w-full justify-start h-14 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 hover:border-emerald-300 group"
-                      onClick={() => setActiveTab("security")}
-                    >
-                      <div className="w-10 h-10 rounded-xl bg-emerald-100 dark:bg-emerald-900/30 flex items-center justify-center mr-3 group-hover:scale-110 transition-transform">
-                        <Shield className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
-                      </div>
-                      <div className="text-left">
-                        <p className="font-medium">Безопасность</p>
-                        <p className="text-xs text-muted-foreground">Пароль и защита</p>
-                      </div>
-                      <ChevronRight className="w-4 h-4 ml-auto text-muted-foreground" />
-                    </Button>
-
-                    <Separator className="my-4" />
-
-                    <Button
-                      variant="outline"
-                      className="w-full justify-start h-12 text-muted-foreground hover:text-foreground"
-                      onClick={() => setLocation("/")}
-                    >
-                      <ChevronRight className="w-4 h-4 mr-2 rotate-180" />
-                      На главную
-                    </Button>
-                  </CardContent>
-                </Card>
+                <section className="account-recent" aria-label="Последняя активность">
+                  <h2>Последняя активность</h2>
+                  <button onClick={() => setActiveTab("orders")}>
+                    <Package/><span>{lastOrder ? "Заказ №" + lastOrder.id : "Мои заказы"}
+                    <small>{lastOrder ? getOrderStatusConfig(lastOrder.paymentStatus).label + " · " + lastOrder.productName : "К истории заказов"}</small></span><ChevronRight/>
+                  </button>
+                  <button onClick={() => setActiveTab("proposals")}>
+                    <FileText/><span>{lastInquiry ? "Заявка №" + lastInquiry.id : "Мои заявки"}
+                    <small>{lastInquiry ? "Принята · " + format(new Date(lastInquiry.createdAt),"dd.MM.yyyy") : "К запросам и файлам"}</small></span><ChevronRight/>
+                  </button>
+                  <button onClick={() => setActiveTab("security")}>
+                    <Shield/><span>Защита аккаунта<small>Пароль, устройства и согласия</small></span><ChevronRight/>
+                  </button>
+                  <Button onClick={() => setLocation(inquiryLink())}><Send/> Запросить КП</Button>
+                  <Button variant="outline" onClick={() => setLocation("/")}>Открыть каталог</Button>
+                </section>
               </div>
 
               {/* Account Info */}
@@ -1592,7 +1311,7 @@ export default function Profile() {
                         </div>
                         История заказов
                       </CardTitle>
-                      <CardDescription>Все ваши заказы в одном месте</CardDescription>
+                      <CardDescription>Статус, состав и резерв оборудования</CardDescription>
                     </div>
                     <Button
                       variant="outline"
@@ -1604,9 +1323,10 @@ export default function Profile() {
                       {orderSort === "newest" ? "Сначала новые" : "Сначала старые"}
                     </Button>
                   </div>
-                  
+
                   {orders.length > 0 && (
                     <div className="flex gap-2 flex-wrap mt-4">
+                      <Input type="search" aria-label="Поиск заказов" placeholder="Номер заказа или модель" value={orderSearch} onChange={event => setOrderSearch(event.target.value)} />
                       {[
                         { value: "all", label: "Все", count: orders.length },
                         { value: "pending", label: "Ожидают", count: orders.filter((o: any) => o.paymentStatus === "pending").length },
@@ -1615,9 +1335,9 @@ export default function Profile() {
                         { value: "shipped", label: "Отправлены", count: orders.filter((o: any) => o.paymentStatus === "shipped").length },
                         { value: "delivered", label: "Доставлены", count: orders.filter((o: any) => o.paymentStatus === "delivered").length },
                         { value: "cancelled", label: "Отменены", count: orders.filter((o: any) => o.paymentStatus === "cancelled").length },
-                      ].map((filter) => (
+                      ].filter(filter => filter.count || filter.value === "all" || filter.value === orderFilter).map((filter) => (
                         <Button
-                          key={filter.value}
+                          key={filter.value} aria-pressed={filter.value === orderFilter}
                           variant={orderFilter === filter.value ? "default" : "outline"}
                           size="sm"
                           onClick={() => setOrderFilter(filter.value)}
@@ -1656,7 +1376,7 @@ export default function Profile() {
                       {sortedOrders.map((order: any) => {
                         const statusConfig = getOrderStatusConfig(order.paymentStatus);
                         const StatusIcon = statusConfig.icon;
-                        
+
                         return (
                           <Card key={order.id} className="border hover:shadow-lg transition-all duration-300 overflow-hidden">
                             <div className={`h-1 ${statusConfig.bgColor}`} />
@@ -1680,7 +1400,7 @@ export default function Profile() {
                                   {statusConfig.label}
                                 </Badge>
                               </div>
-                              
+
                               <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 p-4 rounded-xl bg-muted/30">
                                 <div>
                                   <p className="text-xs text-muted-foreground mb-1">Товар</p>
@@ -1704,6 +1424,13 @@ export default function Profile() {
 
                               {/* Per-order actions */}
                               <div className="flex flex-wrap gap-2 mt-4">
+                                <Button size="sm" variant="outline" onClick={() => setLocation(inquiryLink(order.productId))}>
+                                  <Send/> Запросить КП
+                                </Button>
+                                {order.product && <Button size="sm" variant="outline"
+                                  onClick={() => setLocation("/?device=" + encodeURIComponent(order.productId) + "#documentation")}>
+                                  <FileText/> Документация
+                                </Button>}
                                 {order.paymentStatus === "pending" && (
                                   <Button
                                     variant="outline"
@@ -1724,8 +1451,8 @@ export default function Profile() {
                                   <Button
                                     variant="outline"
                                     size="sm"
-                                    onClick={() => repeatOrder.mutate(order)}
-                                    disabled={repeatOrder.isPending}
+                                    onClick={() => setCheckout({ product: order.product, quantity: order.quantity })}
+                                    disabled={!order.product?.stock || order.product.isActive === false}
                                     data-testid={`button-repeat-order-${order.id.slice(0, 6)}`}
                                   >
                                     <RotateCcw className="w-4 h-4 mr-1" />
@@ -1807,18 +1534,22 @@ export default function Profile() {
                                 </p>
                               </div>
                               <div className="flex flex-col gap-2">
-                                <Button 
+                                <Button
                                   size="sm"
-                                  onClick={() => handleBuy(favorite.product)}
-                                  disabled={!favorite.product || favorite.product.stock === 0}
+                                  onClick={() => setCheckout({ product: favorite.product, quantity: 1 })}
+                                  disabled={!favorite.product?.stock || favorite.product.isActive === false}
                                   className="bg-gradient-to-r from-blue-600 to-indigo-600"
                                 >
                                   <ShoppingCart className="w-4 h-4 mr-1" />
                                   Купить
                                 </Button>
-                                <Button 
-                                  variant="ghost" 
+                                <Button
+                                  variant="ghost"
                                   size="sm"
+                                  onClick={() => setLocation("/?device=" + encodeURIComponent(favorite.productId) + "#specifications")}
+                                  disabled={!favorite.product || favorite.product.isActive === false}
+                                >Характеристики</Button>
+                                <Button variant="ghost" size="sm"
                                   onClick={() => removeFavorite.mutate(favorite.productId)}
                                   disabled={removeFavorite.isPending}
                                   className="text-red-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
@@ -1845,43 +1576,46 @@ export default function Profile() {
                     <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-purple-500 to-indigo-500 flex items-center justify-center">
                       <FileText className="w-4 h-4 text-white" />
                     </div>
-                    Коммерческие предложения
+                    Заявки и коммерческие предложения
                   </CardTitle>
-                  <CardDescription>Ваши отправленные коммерческие предложения и прикрепленные файлы</CardDescription>
+                  <CardDescription>Последние 100 обращений и ваши вложения. Статус «Принята» означает, что обращение сохранено на сайте.</CardDescription>
+                  <div className="flex flex-wrap gap-3 pt-3">
+                    {commercialProposals.length > 0 && <Input type="search" className="min-w-0 flex-auto sm:w-60"
+                      aria-label="Поиск заявок" placeholder="Номер, модель, текст или файл" value={inquirySearch}
+                      onChange={event => setInquirySearch(event.target.value)} />}
+                    <Button onClick={() => setLocation(inquiryLink())}><Send/> Запросить КП</Button>
+                  </div>
                 </CardHeader>
                 <CardContent>
-                  {commercialProposals.length === 0 ? (
-                    <div className="text-center py-16">
-                      <div className="w-20 h-20 mx-auto mb-6 rounded-full bg-gradient-to-br from-purple-100 to-indigo-100 dark:from-purple-900/30 dark:to-indigo-900/30 flex items-center justify-center">
-                        <FileText className="w-10 h-10 text-purple-500" />
-                      </div>
-                      <h3 className="text-xl font-semibold mb-2">Нет коммерческих предложений</h3>
-                      <p className="text-muted-foreground mb-6">Отправьте коммерческое предложение через форму на главной странице</p>
-                      <Button onClick={() => setLocation("/#contact")} className="bg-gradient-to-r from-purple-600 to-indigo-600">
-                        Отправить предложение
-                      </Button>
-                    </div>
+                  {!matchingProposals.length ? (
+                    <p className="py-8 text-muted-foreground">{commercialProposals.length ? "Заявок по вашему запросу нет" : "У вас пока нет сохранённых заявок"}</p>
                   ) : (
                     <div className="space-y-4">
-                      {commercialProposals.map((proposal: any) => (
-                        <Card key={proposal.id} className="border hover:shadow-lg transition-all duration-300">
+                      {matchingProposals.map(proposal => (
+                        <Card key={proposal.id} className="border">
                           <CardContent className="p-6">
-                            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-4">
+                            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                               <div>
-                                <p className="font-semibold text-lg mb-1">Предложение #{proposal.id.slice(0, 8)}</p>
+                                <h3 className="font-semibold text-lg mb-1">Заявка №{proposal.id}{proposal.productName && " · " + proposal.productName}</h3>
                                 <p className="text-sm text-muted-foreground">
                                   {format(new Date(proposal.createdAt), "d MMMM yyyy, HH:mm", { locale: ru })}
                                 </p>
                               </div>
-                              <Badge variant="secondary" className="text-sm">
-                                {proposal.files?.length || 0} файл(ов)
-                              </Badge>
+                              <Badge variant="secondary" className="gap-1"><CheckCircle2 size={14}/> Принята</Badge>
                             </div>
-                            
+                            <div className="flex flex-wrap gap-2 mb-4">
+                              <Button size="sm" variant="outline" onClick={() => setLocation(inquiryLink(proposal.productId))}>
+                                <RotateCcw/> Повторить запрос
+                              </Button>
+                              {proposal.productName && proposal.productId && <Button size="sm" variant="ghost"
+                                onClick={() => setLocation("/?device=" + encodeURIComponent(proposal.productId!) + "#documentation")}>
+                                <FileText/> Документация
+                              </Button>}
+                            </div>
                             <div className="space-y-3 mb-4">
                               <div>
                                 <Label className="text-xs text-muted-foreground">Компания</Label>
-                                <p className="font-medium">{proposal.company}</p>
+                                <p className="font-medium">{proposal.company || "Не указана"}</p>
                               </div>
                               <div>
                                 <Label className="text-xs text-muted-foreground">Сообщение</Label>
@@ -1897,8 +1631,8 @@ export default function Profile() {
                               <div>
                                 <Label className="text-xs text-muted-foreground mb-2 block">Прикрепленные файлы</Label>
                                 <div className="space-y-2">
-                                  {proposal.files.map((file: any) => (
-                                    <div key={file.id} className="flex items-center justify-between p-3 border rounded-md">
+                                  {proposal.files.map((file) => (
+                                    <div key={file.id} className="flex flex-wrap items-center justify-between gap-3 p-3 border rounded-md">
                                       <div className="flex items-center gap-3">
                                         <FileText className="w-5 h-5 text-muted-foreground" />
                                         <div>
@@ -1914,7 +1648,7 @@ export default function Profile() {
                                         onClick={async () => {
                                           try {
                                             const res = await fetch(`/api/files/${file.id}/download`, {
-                                              
+
                                             });
                                             if (!res.ok) throw new Error("Failed to download file");
                                             const blob = await res.blob();
@@ -1953,7 +1687,7 @@ export default function Profile() {
             <TabsContent value="notifications" className="mt-0">
               <Card className="border-0 shadow-xl bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl">
                 <CardHeader>
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap gap-3 items-center justify-between">
                     <div>
                       <CardTitle className="text-xl flex items-center gap-2">
                         <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-amber-500 to-orange-500 flex items-center justify-center">
@@ -1961,13 +1695,13 @@ export default function Profile() {
                         </div>
                         Уведомления
                       </CardTitle>
-                      <CardDescription>Центр уведомлений</CardDescription>
+                      <CardDescription>Сообщения от VoltKeeper</CardDescription>
                     </div>
                     {notifications.length > 0 && (
-                      <Button 
-                        variant="outline" 
+                      <Button
+                        variant="outline"
                         size="sm"
-                        onClick={() => clearNotifications.mutate()}
+                        onClick={() => { if (window.confirm("Удалить все уведомления?")) clearNotifications.mutate() }}
                         disabled={clearNotifications.isPending}
                         className="text-red-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
                       >
@@ -1978,7 +1712,8 @@ export default function Profile() {
                   </div>
                 </CardHeader>
                 <CardContent>
-                  {notifications.length === 0 ? (
+                  {notifications.length > 0 && <Button variant="outline" aria-pressed={onlyUnread} className="mb-4" onClick={()=>setOnlyUnread(!onlyUnread)}>{onlyUnread ? "Показать все" : "Только непрочитанные (" + unreadNotifications + ")"}</Button>}
+                  {onlyUnread && !unread.length ? <p>Все сообщения прочитаны</p> : notifications.length === 0 ? (
                     <div className="text-center py-16">
                       <div className="w-20 h-20 mx-auto mb-6 rounded-full bg-gradient-to-br from-amber-100 to-orange-100 dark:from-amber-900/30 dark:to-orange-900/30 flex items-center justify-center">
                         <Bell className="w-10 h-10 text-amber-500" />
@@ -1988,7 +1723,7 @@ export default function Profile() {
                     </div>
                   ) : (
                     <div className="space-y-3">
-                      {notifications.map((notification: any) => (
+                      {(onlyUnread ? unread : notifications).map((notification: any) => (
                         <Card
                           key={notification.id}
                           className={`border cursor-pointer transition-all duration-300 hover:shadow-md ${
@@ -2016,8 +1751,8 @@ export default function Profile() {
                               </div>
                               <div className="flex gap-1">
                                 {!notification.isRead && (
-                                  <Button 
-                                    variant="ghost" 
+                                  <Button
+                                    variant="ghost"
                                     size="icon"
                                     onClick={(e) => {
                                       e.stopPropagation();
@@ -2028,8 +1763,8 @@ export default function Profile() {
                                     <CheckCircle2 className="w-4 h-4" />
                                   </Button>
                                 )}
-                                <Button 
-                                  variant="ghost" 
+                                <Button
+                                  variant="ghost"
                                   size="icon"
                                   onClick={(e) => {
                                     e.stopPropagation();
@@ -2139,7 +1874,7 @@ export default function Profile() {
                             </Badge>
                           )
                         ) : (
-                          <Button variant="outline" size="sm" onClick={() => setIsEditing(true)}>
+                          <Button variant="outline" size="sm" onClick={beginEditing}>
                             Добавить
                           </Button>
                         )}
@@ -2404,7 +2139,7 @@ export default function Profile() {
                       </div>
                       Настройки уведомлений
                     </CardTitle>
-                    <CardDescription>Управление email-уведомлениями</CardDescription>
+                    <CardDescription>Здесь сохраняются предпочтения. Отправка писем пока отключена.</CardDescription>
                   </CardHeader>
                   <CardContent className="space-y-4">
                     <div className="flex items-center justify-between p-4 rounded-xl bg-muted/30">
@@ -2416,7 +2151,7 @@ export default function Profile() {
                         </div>
                       </div>
                       <Switch
-                        checked={notifPrefs.orders}
+                        aria-label="Статус заказов" checked={notifPrefs.orders}
                         onCheckedChange={(v) => updatePrefs.mutate({ orders: v })}
                         disabled={updatePrefs.isPending}
                       />
@@ -2431,7 +2166,7 @@ export default function Profile() {
                         </div>
                       </div>
                       <Switch
-                        checked={notifPrefs.promotions}
+                        aria-label="Акции" checked={notifPrefs.promotions}
                         onCheckedChange={(v) => updatePrefs.mutate({ promotions: v })}
                         disabled={updatePrefs.isPending}
                       />
@@ -2446,7 +2181,7 @@ export default function Profile() {
                         </div>
                       </div>
                       <Switch
-                        checked={notifPrefs.news}
+                        aria-label="Новости" checked={notifPrefs.news}
                         onCheckedChange={(v) => updatePrefs.mutate({ news: v })}
                         disabled={updatePrefs.isPending}
                       />
@@ -2465,7 +2200,7 @@ export default function Profile() {
                         </div>
                       </div>
                       <Switch
-                        checked={notifPrefs.email}
+                        aria-label="Электронная почта" checked={notifPrefs.email}
                         onCheckedChange={(v) => updatePrefs.mutate({ email: v })}
                         disabled={updatePrefs.isPending}
                       />
@@ -2480,7 +2215,7 @@ export default function Profile() {
                         </div>
                       </div>
                       <Switch
-                        checked={notifPrefs.push}
+                        aria-label="Push-уведомления" checked={notifPrefs.push}
                         onCheckedChange={(v) => updatePrefs.mutate({ push: v })}
                         disabled={updatePrefs.isPending}
                       />
@@ -2499,8 +2234,8 @@ export default function Profile() {
                     <CardDescription>Экспорт и управление данными</CardDescription>
                   </CardHeader>
                   <CardContent className="space-y-4">
-                    <Button 
-                      variant="outline" 
+                    <Button
+                      variant="outline"
                       className="w-full justify-start h-14"
                       onClick={handleExportData}
                     >
@@ -2513,8 +2248,8 @@ export default function Profile() {
                       </div>
                     </Button>
 
-                    <Button 
-                      variant="outline" 
+                    <Button
+                      variant="outline"
                       className="w-full justify-start h-14"
                       onClick={handleExportOrdersCSV}
                     >
@@ -2529,8 +2264,8 @@ export default function Profile() {
 
                     <Separator />
 
-                    <Button 
-                      variant="outline" 
+                    <Button
+                      variant="outline"
                       className="w-full justify-start h-14 text-red-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 hover:border-red-300"
                       onClick={() => setShowDeleteAccountDialog(true)}
                     >
@@ -2546,106 +2281,13 @@ export default function Profile() {
                 </Card>
               </div>
             </TabsContent>
+            </>}
           </Tabs>
         </div>
       </div>
 
-      {/* Buy Dialog */}
-      <Dialog open={buyDialog} onOpenChange={setBuyDialog}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <ShoppingCart className="w-5 h-5 text-blue-500" />
-              Оформление покупки
-            </DialogTitle>
-            <DialogDescription>{selectedProduct?.name}</DialogDescription>
-          </DialogHeader>
-
-          {selectedProduct && (
-            <div className="space-y-4">
-              <div className="p-4 rounded-xl bg-muted/50">
-                <div className="grid grid-cols-2 gap-4 text-sm">
-                  <div>
-                    <p className="text-muted-foreground">Цена</p>
-                    <p className="font-semibold text-lg">{selectedProduct.price} ₽</p>
-                  </div>
-                  <div>
-                    <p className="text-muted-foreground">В наличии</p>
-                    <p className="font-semibold text-lg">{selectedProduct.stock} шт.</p>
-                  </div>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <Label>Количество</Label>
-                <div className="flex items-center gap-3">
-                  <Button
-                    size="icon"
-                    variant="outline"
-                    onClick={() => setQuantity(Math.max(1, quantity - 1))}
-                    className="h-10 w-10"
-                  >
-                    <Minus className="w-4 h-4" />
-                  </Button>
-                  <Input
-                    type="number"
-                    min="1"
-                    max={selectedProduct?.stock || 99}
-                    value={quantity}
-                    onChange={(e) => setQuantity(Math.min(selectedProduct?.stock || 99, Math.max(1, parseInt(e.target.value) || 1)))}
-                    className="text-center w-20 h-10"
-                  />
-                  <Button
-                    size="icon"
-                    variant="outline"
-                    onClick={() => setQuantity(Math.min(selectedProduct?.stock || 99, quantity + 1))}
-                    disabled={!selectedProduct || quantity >= (selectedProduct?.stock || 99)}
-                    className="h-10 w-10"
-                  >
-                    <Plus className="w-4 h-4" />
-                  </Button>
-                </div>
-              </div>
-
-              <div className="p-4 rounded-xl bg-gradient-to-r from-blue-50 to-indigo-50 dark:from-blue-950/30 dark:to-indigo-950/30">
-                <div className="flex justify-between items-center">
-                  <p className="text-muted-foreground">Итого к оплате</p>
-                  <p className="text-3xl font-bold bg-gradient-to-r from-blue-600 to-indigo-600 bg-clip-text text-transparent">
-                    {(parseFloat(selectedProduct.price) * quantity).toLocaleString("ru-RU")} ₽
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  id="addToFav"
-                  checked={addToFav}
-                  onChange={(e) => setAddToFav(e.target.checked)}
-                  className="rounded"
-                />
-                <Label htmlFor="addToFav" className="cursor-pointer flex items-center gap-2">
-                  <Heart className="w-4 h-4 text-pink-500" />
-                  Добавить в избранное
-                </Label>
-              </div>
-            </div>
-          )}
-
-          <DialogFooter className="gap-2">
-            <Button variant="outline" onClick={() => setBuyDialog(false)}>
-              Отмена
-            </Button>
-            <Button 
-              onClick={handleBuyConfirm} 
-              disabled={createOrder.isPending}
-              className="bg-gradient-to-r from-blue-600 to-indigo-600"
-            >
-              {createOrder.isPending ? "Оформление..." : "Оформить заказ"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {checkout && <PaymentModal isOpen product={checkout.product} initialQuantity={checkout.quantity}
+        onClose={() => setCheckout(undefined)} />}
 
       {/* Password Change Dialog */}
       <Dialog open={showPasswordDialog} onOpenChange={setShowPasswordDialog}>

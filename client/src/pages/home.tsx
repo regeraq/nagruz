@@ -1,3 +1,4 @@
+import { HomeSections } from "@/components/home-sections";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { useCatalog } from "@/hooks/useCatalog";
 import { MAX_CONTACT_BYTES, MAX_CONTACT_FILES } from "@shared/schema";
@@ -44,15 +45,10 @@ const navLinkDefs = [
 ];
 
 function scrollToSection(id: string) {
-  const element = document.getElementById(id);
-  if (element) {
-    const offset = 80;
-    const elementPosition = element.getBoundingClientRect().top + window.pageYOffset;
-    window.scrollTo({
-      top: elementPosition - offset,
-      behavior: "smooth",
-    });
-  }
+  const section = document.getElementById(id);
+  if (!section) return;
+  section.focus({ preventScroll: true });
+  section.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
 }
 
 const devices = {
@@ -107,8 +103,8 @@ const devices = {
 };
 
 export default function Home() {
-  const { t, lines, pairs, stats } = useSiteContent();
-  const navLinks = navLinkDefs.map((link) => ({ id: link.id, label: t(link.key) }));
+  const { t, lines, pairs, stats, preview, sectionVisible, sectionOrder } = useSiteContent();
+  const navLinks = navLinkDefs.filter(link => sectionVisible(link.id)).sort((a,b)=>sectionOrder.indexOf(a.id)-sectionOrder.indexOf(b.id)).map((link) => ({ id: link.id, label: t(link.key) }));
 
   // Initialize from URL parameter or default to first available device
   const [selectedDevice, setSelectedDeviceState] = useState<string>(() => {
@@ -120,9 +116,10 @@ export default function Home() {
   // Wrapper to update both state and URL
   const setSelectedDevice = (device: string) => {
     setSelectedDeviceState(device);
+    if (preview) return;
     const params = new URLSearchParams(window.location.search);
     params.set("device", device);
-    window.history.replaceState({}, "", `?${params.toString()}`);
+    window.history.replaceState(history.state, "", "?" + params + window.location.hash);
   };
 
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
@@ -241,7 +238,7 @@ export default function Home() {
   })();
 
   // Get available products (active only)
-  const availableProducts = products.filter((p: Product) => p.isActive !== false);
+  const availableProducts = [...products].sort((a,b) => a.name.localeCompare(b.name, "ru", { numeric:true }));
   const availableDeviceIds = availableProducts.map((p: Product) => p.id);
 
   // Get device info from products or fallback to hardcoded devices
@@ -328,7 +325,7 @@ export default function Home() {
   }, []);
 
   const scrollToTop = () => {
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    scrollToSection("hero");
   };
 
   const { toast } = useToast();
@@ -369,7 +366,7 @@ export default function Home() {
         });
         reader.readAsDataURL(file);
       })));
-      const res = await apiRequest("POST", "/api/contact", { ...data, files, consentPersonalData: true });
+      const res = await apiRequest("POST", "/api/contact", { ...data, productId: currentProduct?.id, files, consentPersonalData: true });
       return await res.json();
     },
     onSuccess: (response: any) => {
@@ -506,8 +503,31 @@ export default function Home() {
     );
   };
 
-  const scrollToContact = () => {
-    document.getElementById("contact")?.scrollIntoView({ behavior: "smooth" });
+  const proposal = (name: string) => "Прошу направить коммерческое предложение и спецификацию на " + name + ".";
+  const requestOffer = () => {
+    if (!form.getValues("message")?.trim()) setField("message", proposal(device.name));
+    scrollToSection("contact");
+  };
+
+  useEffect(() => {
+    if (preview || !currentProduct || isLoadingImages) return;
+    const target = window.location.hash.slice(1);
+    if (!target || !sectionOrder.includes(target)) return;
+    const params = new URLSearchParams(location.search);
+    if (params.get("inquiry") === "1" && !form.getValues("message")) {
+      form.setValue("message", proposal(currentProduct.name));
+      params.delete("inquiry");
+      history.replaceState(history.state, "", "/?" + params + location.hash);
+    }
+    const frame = requestAnimationFrame(() => document.getElementById(target)?.scrollIntoView({behavior:"instant"}));
+    return () => cancelAnimationFrame(frame);
+  }, [currentProduct?.id, isLoadingImages, form, preview, sectionOrder]);
+
+  const chooseDevice = (id: string) => {
+    const next = products.find(p=>p.id === id);
+    if (next && form.getValues("message") === proposal(device.name)) setField("message", proposal(next.name));
+    history.replaceState(history.state, "", location.pathname + location.search);
+    setSelectedDevice(id);
   };
 
   const handleBuyClick = () => {
@@ -531,7 +551,8 @@ export default function Home() {
     <div className="vk-catalog min-h-screen">
       <Navigation 
         selectedDevice={selectedDevice} 
-        onDeviceChange={setSelectedDevice}
+        onDeviceChange={id => { chooseDevice(id); scrollToTop(); }}
+        hasGallery={productImages.length > 0}
         availableDeviceIds={availableDeviceIds}
       />
       
@@ -546,27 +567,23 @@ export default function Home() {
         </button>
       )}
 
-      <section id="hero" className="vk-hero vk-studio max-w-7xl mx-auto px-4 sm:px-8">
+      <section tabIndex={-1} id="hero" className="vk-hero vk-studio max-w-7xl mx-auto px-4 sm:px-8">
         {catalogFailed ? <div role="alert">Каталог недоступен. <Button variant="outline" onClick={() => reloadCatalog()}>Повторить</Button></div>
         : !currentProduct ? <p role="status">{isLoadingProducts ? "Загрузка каталога…" : "Сейчас нет доступных моделей"}</p>
         : <div className="vk-showcase">
+          <ModelView key={currentProduct.id} name={device.name} sku={currentProduct.sku || device.name}
+            photo={productImages[0]} stages={hasScale ? stages : undefined} />
           <div className="vk-intro">
-            <div className="vk-caption" data-testid="badge-new-equipment">{t("home_hero_badge")}</div>
+            <div className="sr-only" data-testid="badge-new-equipment">{t("home_hero_badge")}</div>
             <h1 data-testid="heading-hero">{device.name}</h1>
             <p className="mt-4 text-lg text-muted-foreground leading-relaxed" data-testid="text-hero-description">
               {!device.description || /^(Professional|Powerful|Compact) load device$/.test(device.description) ? "Нагрузочное устройство для испытаний генераторов и источников бесперебойного питания" : device.description}
             </p>
             {availableProducts.length>1 && <div className="vk-models" role="group" aria-label="Выбор модели">
               {availableProducts.map(product=><button type="button" key={product.id}
-                aria-pressed={product.id===selectedDevice} onClick={()=>setSelectedDevice(product.id)}>{product.name}</button>)}
+                aria-pressed={product.id===selectedDevice} onClick={()=>chooseDevice(product.id)}>{product.name}</button>)}
             </div>}
-            <div className="vk-actions">
-              <Button size="lg" className="max-sm:w-full" onClick={scrollToContact} data-testid="button-hero-cta-primary">{t("home_hero_cta")}<ArrowRight className="ml-2 w-4 h-4" /></Button>
-              <Button size="lg" className="max-sm:w-full" variant="outline" onClick={() => document.getElementById("specifications")?.scrollIntoView()} data-testid="button-hero-cta-secondary">{t("home_hero_cta_secondary")}</Button>
-            </div>
           </div>
-          <ModelView key={currentProduct.id} name={device.name} sku={currentProduct.sku || device.name}
-            photo={productImages[0]} stages={hasScale ? stages : undefined} />
           <div className="vk-summary">
             <dl>
               {technical.map(([label, value, key]) => (
@@ -576,18 +593,25 @@ export default function Home() {
                 </div>
               ))}
             </dl>
-            <div className="vk-purchase">
+            {sectionVisible("specifications") && <button className="vk-detail-link" onClick={()=>scrollToSection("specifications")} data-testid="button-hero-cta-secondary">
+              {t("home_hero_cta_secondary")} <ArrowRight size={18} />
+            </button>}
+            <div className="vk-price" data-stock={currentProduct.stock > 0}>
               <div>
                 {!!price && price > 0 && <p>{price.toLocaleString("ru-RU")} ₽</p>}
                 <span>{currentProduct.stock > 0 ? "В наличии" : "Нет в наличии"}</span>
               </div>
+            </div>
+            <div className="vk-decision">
+              <Button size="lg" onClick={requestOffer} data-testid="button-hero-cta-primary">{t("home_hero_cta")} <ArrowRight /></Button>
               <Button size="lg" variant="outline" disabled={currentProduct.stock <= 0} onClick={handleBuyClick} data-testid="button-hero-buy"><ShoppingCart className="mr-2 w-4 h-4"/>{t("home_hero_buy")}</Button>
             </div>
           </div>
         </div>}
       </section>
 
-      <section id="purpose" className="py-16 lg:py-24">
+      <HomeSections>
+      <section tabIndex={-1} id="purpose" className="py-16 lg:py-24">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 md:px-8">
           <div className="grid md:grid-cols-2 gap-8 sm:gap-10 md:gap-12 items-center">
             <div>
@@ -634,7 +658,7 @@ export default function Home() {
         </div>
       </section>
 
-      <section id="benefits" className="py-16 lg:py-24 bg-muted/30">
+      <section tabIndex={-1} id="benefits" className="py-16 lg:py-24 bg-muted/30">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 md:px-8">
           <div className="vk-section-head">
             <div className="vk-caption mb-4" data-testid="badge-benefits-section">
@@ -683,7 +707,7 @@ export default function Home() {
         </div>
       </section>
 
-      <section id="specifications" className="py-16 lg:py-24">
+      <section tabIndex={-1} id="specifications" className="py-16 lg:py-24">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 md:px-8">
           <div className="vk-section-head">
             <div className="vk-caption mb-4" data-testid="badge-specs-section">
@@ -915,21 +939,17 @@ export default function Home() {
             </Tabs>
           )}
 
-          <div className="flex justify-center mt-12">
-            <Button 
-              size="lg" 
-              onClick={handleBuyClick}
-              data-testid="button-specifications-buy"
-              className="text-base px-10 h-12 shadow-lg shadow-green-600/40 hover:shadow-green-600/70 transition-colors duration-300 font-semibold group bg-green-600 hover:bg-green-700 text-white border-0"
-            >
-              <ShoppingCart className="mr-2 h-5 w-5 transition-colors duration-300 group-hover:rotate-12" />
-              {t("home_specs_order", { device: device.name })}
+          <div className="vk-decision mt-10 mx-auto">
+            <Button size="lg" onClick={requestOffer}>{t("home_hero_cta")} <ArrowRight /></Button>
+            <Button size="lg" variant="outline" disabled={!currentProduct || currentProduct.stock <= 0}
+              onClick={handleBuyClick} data-testid="button-specifications-buy">
+              <ShoppingCart />{t("home_specs_order", { device: device.name })}
             </Button>
           </div>
         </div>
       </section>
 
-      <section id="delivery" className="py-16 lg:py-24 bg-muted/30">
+      <section tabIndex={-1} id="delivery" className="py-16 lg:py-24 bg-muted/30">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 md:px-8">
           <div className="vk-section-head">
             <div className="vk-caption mb-4" data-testid="badge-delivery-section">
@@ -992,7 +1012,7 @@ export default function Home() {
         </div>
       </section>
 
-      <section id="documentation" className="py-16 lg:py-24">
+      <section tabIndex={-1} id="documentation" className="py-16 lg:py-24">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 md:px-8">
           <div className="vk-section-head">
             <div className="vk-caption mb-4" data-testid="badge-docs-section">
@@ -1037,7 +1057,7 @@ export default function Home() {
                 <Button 
                   variant="outline" 
                   data-testid="button-learn-more"
-                  onClick={() => scrollToSection("contact")}
+                  onClick={requestOffer}
                 >
                   <ArrowRight className="mr-2 h-4 w-4" />
                   {t("home_docs_cta_button")}
@@ -1048,8 +1068,7 @@ export default function Home() {
         </div>
       </section>
 
-      {/* Product Images Gallery - always show section, with loading state */}
-      <section id="gallery" className="py-16 lg:py-24">
+      {productImages.length > 0 && <section tabIndex={-1} id="gallery" className="py-16 lg:py-24">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 md:px-8">
           <div className="vk-section-head">
             <div className="vk-caption mb-4" data-testid="badge-gallery-section">
@@ -1148,9 +1167,9 @@ export default function Home() {
             </div>
           )}
         </div>
-      </section>
+      </section>}
 
-      <section id="applications" className="py-16 lg:py-24 bg-muted/30">
+      <section tabIndex={-1} id="applications" className="py-16 lg:py-24 bg-muted/30">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 md:px-8">
           <div className="vk-section-head">
             <div className="vk-caption mb-4" data-testid="badge-apps-section">
@@ -1188,7 +1207,7 @@ export default function Home() {
         </div>
       </section>
 
-      <section id="about" className="py-16 lg:py-24">
+      <section tabIndex={-1} id="about" className="py-16 lg:py-24">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 md:px-8 text-center">
           <div className="vk-caption mb-4" data-testid="badge-about-section">
             {t("home_about_badge")}
@@ -1215,7 +1234,8 @@ export default function Home() {
         </div>
       </section>
 
-      <section id="contact" className="py-16 lg:py-24 bg-muted/30">
+      </HomeSections>
+      <section tabIndex={-1} id="contact" className="py-16 lg:py-24 bg-muted/30">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 md:px-8">
           <div className="vk-section-head">
             <div className="vk-caption mb-4" data-testid="badge-contact-section">
@@ -1233,8 +1253,16 @@ export default function Home() {
             <div className="min-w-0 lg:col-span-3">
               <Card>
                 <CardContent className="p-4 sm:p-6">
-                  <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4 sm:space-y-6">
+                  <form onSubmit={form.handleSubmit(onSubmit, errors => {
+                    const field = Object.keys(errors)[0];
+                    document.getElementById("contact-" + field)?.focus();
+                  })} className="space-y-4 sm:space-y-6">
                     <div>
+                      {currentProduct && <div className="vk-request-model"><span>Модель</span>
+                        <select aria-label="Модель для заявки" value={selectedDevice} onChange={event=>chooseDevice(event.target.value)}>
+                          {availableProducts.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+                        </select>
+                      </div>}
                       <Label htmlFor="contact-name" className="text-xs sm:text-sm font-medium">{t("home_contact_name")}</Label>
                       <Input 
                         id="contact-name"
@@ -1495,7 +1523,7 @@ export default function Home() {
                   <span className="text-primary-foreground font-semibold text-lg sm:text-xl font-mono">{t("footer_brand_mark")}</span>
                 </div>
                 <div>
-                  <div className="text-sm font-semibold">{device.name}</div>
+                  <div className="text-lg font-semibold">VoltKeeper</div>
                   <div className="text-xs text-muted-foreground">{t("footer_tagline_short")}</div>
                 </div>
               </div>
@@ -1518,6 +1546,8 @@ export default function Home() {
                     </button>
                   </li>
                 ))}
+                <li><a href="/about">О компании</a></li>
+                <li><a href="/faq">Частые вопросы</a></li>
               </ul>
             </div>
 

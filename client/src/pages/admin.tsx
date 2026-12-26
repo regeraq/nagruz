@@ -1,4 +1,4 @@
-import { useAdminPage } from "@/components/admin/list-controls";
+import { useAdminPage, ListFilter } from "@/components/admin/list-controls";
 import { ContactList } from "@/components/admin/contact-list";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { useLocation } from "wouter";
@@ -47,22 +47,21 @@ export default function Admin() {
   const [, setLocation] = useLocation();
   const [activeTab, setActiveTab] = useState<string>("analytics");
   const mainContentRef = useRef<HTMLElement>(null);
-  const mobileNavScrollRef = useRef<HTMLDivElement>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuQuery, setMenuQuery] = useState("");
+  const [stock, setStock] = useState("");
+  const [productSort, setProductSort] = useState("name");
 
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    if (window.innerWidth < 1024) {
-      requestAnimationFrame(() => {
-        const target = mainContentRef.current;
-        if (!target) return;
-        const rect = target.getBoundingClientRect();
-        const offset = 72;
-        window.scrollTo({ top: window.scrollY + rect.top - offset, behavior: "smooth" });
-      });
-    }
-    const activeChip = mobileNavScrollRef.current?.querySelector<HTMLElement>(`[data-tab-id="${activeTab}"]`);
-    activeChip?.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
-  }, [activeTab]);
+  function openSection(tab: string) {
+    setMenuOpen(false);
+    setMenuQuery("");
+    setActiveTab(tab);
+    requestAnimationFrame(() => {
+      mainContentRef.current?.focus({preventScroll:true});
+      mainContentRef.current?.scrollIntoView({behavior:"instant"});
+    });
+  }
+
   const [selectedProducts, setSelectedProducts] = useState<Set<string>>(new Set());
   const [showCreateProduct, setShowCreateProduct] = useState(false);
   const [showCreatePromo, setShowCreatePromo] = useState(false);
@@ -172,6 +171,14 @@ export default function Admin() {
   // Fetch current user
   const { data: userData, isLoading: isLoadingUser } = useCurrentUser();
   const canManage = userData?.role === "admin" || userData?.role === "superadmin";
+  const [contactQuery, setContactQuery] = useState("");
+  const [contactTerm, setContactTerm] = useState("");
+  const [mailFilter, setMailFilter] = useState("");
+  const [contactSort, setContactSort] = useState("newest");
+  useEffect(() => {
+    const timer=setTimeout(()=>{setContactTerm(contactQuery.trim());setContactPage(1)},250);
+    return ()=>clearTimeout(timer);
+  },[contactQuery]);
   const [contactPage, setContactPage] = useState(1);
   const openContact = async (id: string) => {
       setLoadingContactDetails(true);
@@ -206,6 +213,9 @@ export default function Admin() {
   
   // Filter products by search term
   const products = allProducts.filter((product: any) => {
+    if (stock === "inactive" && product.isActive !== false) return false;
+    if (stock === "available" && (!product.isActive || product.stock <= 0)) return false;
+    if (stock === "empty" && product.stock > 0) return false;
     if (!productSearchTerm.trim()) return true;
     const search = productSearchTerm.toLowerCase();
     return (
@@ -215,7 +225,9 @@ export default function Admin() {
       product.category?.toLowerCase().includes(search) ||
       product.description?.toLowerCase().includes(search)
     );
-  });
+  }).sort((a:any,b:any)=>productSort === "name"
+    ? a.name.localeCompare(b.name, "ru", {numeric:true})
+    : Number(a[productSort]) - Number(b[productSort]));
 
   // Fetch users
   const { data: usersData = {} as any } = useQuery({
@@ -236,10 +248,11 @@ export default function Admin() {
 
   // Fetch contact submissions
   const { data: contactSubmissionsData, isLoading: loadingContacts, isError: contactsError, refetch: refreshContacts } = useQuery({
-    queryKey: ["/api/admin/contacts", contactPage],
+    queryKey: ["/api/admin/contacts", contactPage, contactTerm, mailFilter, contactSort],
     refetchInterval: activeTab === "contacts" ? 30_000 : false,
     queryFn: async () => {
-      const res = await fetch(`/api/admin/contacts?page=${contactPage}`, {
+      const params = new URLSearchParams({page:String(contactPage),q:contactTerm,status:mailFilter,sort:contactSort});
+      const res = await fetch("/api/admin/contacts?" + params, {
         
         credentials: "include",
       });
@@ -247,20 +260,6 @@ export default function Admin() {
       return res.json();
     },
     enabled: canManage && (activeTab === "contacts"),
-  });
-
-  // Fetch site content
-  const { data: siteContentData = {} as any } = useQuery({
-    queryKey: ["/api/admin/content"],
-    queryFn: async () => {
-      const res = await fetch("/api/admin/content", {
-        
-        credentials: "include",
-      });
-      if (!res.ok) throw new Error("Failed to fetch site content");
-      return res.json();
-    },
-    enabled: canManage && (activeTab === "content"),
   });
 
   // Fetch site contacts
@@ -381,7 +380,6 @@ export default function Admin() {
 
   const allUsers = usersData?.users || [];
   const contactSubmissions = contactSubmissionsData?.contacts || [];
-  const siteContentItems = siteContentData?.content || [];
   const siteContactsItems = siteContactsData?.contacts || [];
   const promoCodes = promoCodesData?.promoCodes || [];
   const stats = statsData?.stats || {};
@@ -1119,7 +1117,7 @@ export default function Admin() {
     { id: "contacts", label: "Заявки", icon: Mail, badge: stats.totalContacts },
     { id: "promocodes", label: "Промокоды", icon: Tag },
     { id: "access", label: "Доступ к сайту", icon: Lock },
-    { id: "content", label: "Тексты сайта", icon: FileTextIcon },
+    { id: "content", label: "Редактор сайта", icon: FileTextIcon },
     { id: "site-contacts", label: "Контакты сайта", icon: Phone },
     { id: "compliance", label: "Согласия", icon: Cookie },
     { id: "privacy", label: "Политика", icon: Shield },
@@ -1127,6 +1125,31 @@ export default function Admin() {
     { id: "settings", label: "Настройки", icon: Settings },
     { id: "database", label: "База данных", icon: Database },
   ];
+
+  const groups = [
+    { title:"Бизнес", keys:["analytics","orders","contacts","products","promocodes"] },
+    { title:"Управление сайтом", keys:["content","site-contacts","access"] },
+    { title:"Пользователи", keys:["users","admins","notifications"] },
+    { title:"Безопасность", keys:["compliance","privacy"] },
+    { title:"Система", keys:["settings","database"] },
+  ];
+  const menu = <nav aria-label="Разделы управления">
+    <Input type="search" aria-label="Найти раздел" placeholder="Найти раздел" value={menuQuery}
+      onChange={event=>setMenuQuery(event.target.value)} />
+    {groups.map(group=>{
+      const items=group.keys.map(key=>navItems.find(item=>item.id===key)!)
+        .filter(item=>item.label.toLowerCase().includes(menuQuery.trim().toLowerCase()));
+      return items.length > 0 && <div key={group.title}>
+        <p>{group.title}</p>
+        {items.map(({id, icon:Icon, label, badge})=>
+          <button key={id} data-tab-id={id} aria-current={activeTab===id ? "page" : undefined} onClick={()=>openSection(id)}>
+            <Icon size={16}/>{label}{!!badge && <span>{badge}</span>}
+          </button>)}
+      </div>
+    })}
+    {!navItems.some(item=>item.label.toLowerCase().includes(menuQuery.trim().toLowerCase())) &&
+      <p role="status">Раздел не найден</p>}
+  </nav>;
 
   return (
     <div className="vk-admin min-h-screen bg-background">
@@ -1141,71 +1164,20 @@ export default function Admin() {
         </div>
       </header>
 
-      <div className="vk-office-mobile lg:hidden">
-        <div
-          ref={mobileNavScrollRef}
-          className="flex gap-2 overflow-x-auto px-3 py-2.5 scrollbar-hide"
-          style={{ scrollbarWidth: "none", WebkitOverflowScrolling: "touch" }}
-        >
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                data-tab-id={item.id}
-                aria-current={isActive ? "page" : undefined}
-                onClick={() => setActiveTab(item.id)}
-                className={`flex-shrink-0 flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-medium transition-all duration-200 ${
-                  isActive
-                    ? `bg-primary text-primary-foreground`
-                    : "bg-muted/70 text-muted-foreground hover:bg-muted"
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5 flex-shrink-0" />
-                <span className="whitespace-nowrap">{item.label}</span>
-                {item.badge !== undefined && item.badge > 0 && (
-                  <span
-                    className={`ml-0.5 px-1.5 py-0 rounded-full text-[10px] font-semibold leading-4 ${
-                      isActive ? "bg-white/25 text-white" : "bg-background text-foreground border border-border"
-                    }`}
-                  >
-                    {item.badge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
+      <div className="vk-office-mobile lg:hidden" onKeyDown={e=>{if(e.key==="Escape")setMenuOpen(false)}}>
+        <button className="vk-menu-open" aria-expanded={menuOpen} onClick={()=>setMenuOpen(!menuOpen)}>
+          {navItems.find(item=>item.id===activeTab)?.label}<span>{menuOpen ? "Закрыть ×" : "Разделы ↓"}</span>
+        </button>
+        {menuOpen && menu}
       </div>
 
       <div className="vk-office">
         <div>
           <div className="flex flex-col lg:flex-row gap-8">
-            <aside className="hidden lg:block">
-              <nav aria-label="Разделы управления">
-                {[
-                  { title:"Работа", keys:["analytics","orders","contacts","products","promocodes"] },
-                  { title:"Участники", keys:["users","admins","notifications"] },
-                  { title:"Витрина", keys:["access","content","site-contacts"] },
-                  { title:"Система", keys:["compliance","privacy","settings","database"] },
-                ].map(group=><div key={group.title}>
-                  <p>{group.title}</p>
-                  {group.keys.map(key=>{
-                    const item=navItems.find(entry=>entry.id===key);
-                    if(!item) return null;
-                    const Icon=item.icon;
-                    return <button key={key} aria-current={activeTab===key ? "page" : undefined} onClick={()=>setActiveTab(key)}>
-                      <Icon size={16}/>{item.label}
-                      {!!item.badge && <span>{item.badge}</span>}
-                    </button>;
-                  })}
-                </div>)}
-              </nav>
-            </aside>
+            <aside className="hidden lg:block">{menu}</aside>
 
             {/* Main Content */}
-            <main ref={mainContentRef} className="flex-1 min-w-0 space-y-6 scroll-mt-20">
+            <main tabIndex={-1} ref={mainContentRef} className="flex-1 min-w-0 space-y-6 scroll-mt-20">
 
             {/* Analytics Section */}
             {activeTab === "analytics" && statsError && <div role="alert" className="p-5">
@@ -1395,7 +1367,7 @@ export default function Admin() {
                   <Button 
                     variant="outline" 
                     size="sm" 
-                    onClick={() => setActiveTab("orders")}
+                    onClick={() => openSection("orders")}
                     className="bg-white/50 dark:bg-slate-800/50"
                   >
                     <Eye className="w-4 h-4 mr-2" />
@@ -1952,13 +1924,14 @@ export default function Admin() {
                         <Input
                           placeholder="Поиск по названию, артикулу, категории..."
                           value={productSearchTerm}
-                          onChange={(e) => setProductSearchTerm(e.target.value)}
+                          onChange={(e) => {setSelectedProducts(new Set());setProductSearchTerm(e.target.value)}}
                           className="pl-10 w-full sm:w-80 bg-muted/50 border-0"
                         />
                       </div>
                     </div>
                   </CardHeader>
                   <CardContent>
+                <ListFilter resource="products" status={stock} sort={productSort} onStatus={value=>{setStock(value);setSelectedProducts(new Set())}} onSort={setProductSort}/>
                 <div className="overflow-x-auto -mx-4 sm:mx-0">
                   <div className="inline-block min-w-full align-middle px-4 sm:px-0">
                     <Table className="vk-table">
@@ -2650,6 +2623,7 @@ export default function Admin() {
                     </div>
                   </CardHeader>
               <CardContent>
+                {userPage.filters}
                 <Table className="vk-table">
                   <TableHeader>
                     <TableRow>
@@ -2896,7 +2870,7 @@ export default function Admin() {
                             onChange={(e) => setOrderSearchTerm(e.target.value)}
                           />
                         </div>
-                        {orderPage.ready && !orderSearchTerm && orderPage.total > 0 && (
+                        {orderPage.ready && !orderPage.status && !orderSearchTerm && orderPage.total > 0 && (
                           <AlertDialog>
                             <AlertDialogTrigger asChild>
                               <Button 
@@ -2936,6 +2910,7 @@ export default function Admin() {
                     </div>
                   </CardHeader>
               <CardContent>
+                {orderPage.filters}
                 <Table className="vk-table">
                   <TableHeader>
                     <TableRow>
@@ -3149,6 +3124,9 @@ export default function Admin() {
                     </div>
                   </CardHeader>
               <CardContent>
+                <Input placeholder="Поиск по заявкам" aria-label="Поиск по заявкам" value={contactQuery} onChange={event=>setContactQuery(event.target.value)} />
+                <ListFilter resource="contacts" status={mailFilter} sort={contactSort}
+                  onStatus={value=>{setMailFilter(value);setContactPage(1)}} onSort={value=>{setContactSort(value);setContactPage(1)}}/>
                 {contactsError ? <div role="alert">Не удалось загрузить заявки. <Button onClick={() => refreshContacts()}>Повторить</Button></div>
                   : loadingContacts ? <p role="status">Загрузка заявок…</p>
                   : <ContactList contacts={contactSubmissions} page={contactPage} hasMore={!!contactSubmissionsData?.hasMore}
@@ -3413,29 +3391,7 @@ export default function Admin() {
             )}
 
             {/* Content Section */}
-            {activeTab === "content" && (
-              <div className="space-y-6">
-                <Card className="border-0 shadow-xl bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl overflow-hidden">
-                  <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-slate-500 via-gray-500 to-zinc-500" />
-                  <CardHeader>
-                    <div className="flex items-center gap-3">
-                      <div className="p-2.5 rounded-xl bg-gradient-to-br from-slate-500 to-gray-600 shadow-lg">
-                        <FileTextIcon className="w-5 h-5 text-white" />
-                      </div>
-                      <div>
-                        <CardTitle className="text-xl">Тексты сайта</CardTitle>
-                        <CardDescription>
-                          Выберите страницу слева или найдите фразу сверху. Поменяли — само сохранилось. «Как было» возвращает исходный текст.
-                        </CardDescription>
-                      </div>
-                    </div>
-                  </CardHeader>
-                  <CardContent>
-                    <ContentManager items={siteContentItems} />
-                  </CardContent>
-                </Card>
-              </div>
-            )}
+            {activeTab === "content" && <section className="space-y-3"><h2 className="text-2xl font-semibold">Редактор сайта</h2><ContentManager /></section>}
 
             {/* Site Contacts Section */}
             {activeTab === "site-contacts" && (

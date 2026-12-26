@@ -1,0 +1,103 @@
+.vk-profile .vk-account {
+  max-width: 1344px;
+  padding-top: clamp(100px, 9vw, 136px);
+  overflow-wrap: anywhere;
+}
+.vk-profile .vk-identity {
+  align-self: start;
+  position: sticky;
+  top: 100px;
+}
+.vk-profile .vk-account-summary {
+  padding: 20px 24px;
+  background: hsl(var(--card));
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  margin-bottom: 20px;
+}
+.vk-profile .vk-account-summary button {
+  line-height: 1.35;
+  border-radius: 0;
+}
+.vk-profile .vk-account-summary strong {
+  font-size: clamp(24px, 2.4vw, 36px);
+}
+.vk-profile .vk-account-tabs { scroll-margin-top: 96px; }
+.vk-profile .vk-account-tabs [role=tablist] {
+  padding: 4px;
+  margin-inline: -4px;
+  gap: 4px;
+  border: none;
+  scrollbar-width: thin;
+}
+.vk-profile .vk-account-tabs [role=tab] {
+  flex: 1 0 auto;
+  min-height: 44px;
+  border: 0;
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+.vk-profile .vk-account-tabs [role=tab]:hover { background: hsl(var(--muted)); }
+.vk-profile .vk-account-tabs [role=tab][data-state=active] {
+  background: hsl(var(--foreground));
+  color: hsl(var(--background));
+}
+.vk-profile [role=tabpanel] :is(button:not([role]),h3) {
+  white-space: normal;
+  height: auto;
+}
+.vk-profile [role=tabpanel] button:not([role]) { min-height: 40px; }
+.vk-profile [role=tabpanel] :is(.grid > *, .flex > *:not(svg)) { min-width: 0; }
+.vk-profile [role=tabpanel] .shadcn-card { border-radius: 12px; }
+.vk-profile [role=tabpanel] .shadcn-card .shadcn-card { background: hsl(var(--background)); }
+.account-recent {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  padding: 20px 0 0;
+  border-top: 1px solid var(--rule);
+}
+.account-recent h2 { font-size: 18px; font-weight: 500; margin-bottom: 8px; }
+.account-recent > button:not([class]) {
+  display: grid;
+  grid-template-columns: 18px 1fr 16px;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 0;
+  text-align: left;
+  font-size: 14px;
+  border-bottom: 1px solid var(--rule);
+}
+.account-recent button:nth-child(4) { margin-bottom: 12px; }
+.account-recent button:hover { color: hsl(var(--primary)); }
+.account-recent button[class]:hover { color: inherit; }
+.account-recent svg { width: 18px; height: 18px; }
+.account-recent small {
+  display: block;
+  font-size: 13px;
+  margin-top: 4px;
+  color: hsl(var(--muted-foreground));
+}
+@media (max-width: 1023px), (max-height: 700px) {
+  .vk-profile .vk-identity { position: static; }
+}
+@media (max-width: 767px) {
+  .vk-profile .vk-account { padding-top: 80px; width: calc(100% - 32px); }
+  .vk-profile .vk-person { gap: 16px; }
+  .vk-profile .vk-account-summary { margin: 20px 0 12px; padding: 16px; gap: 16px 8px; }
+  .vk-profile .vk-account-summary button { font-size: 13px; }
+  .vk-profile .vk-account-summary button:first-child {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    border-bottom: 1px solid var(--rule);
+    padding-bottom: 12px;
+  }
+  .vk-profile .vk-account-summary button:first-child strong { grid-row: span 2; }
+  .vk-profile .vk-account-tabs { scroll-margin-top: 76px; }
+  .vk-profile .vk-account-tabs [role=tablist] { margin-bottom: 12px; }
+  .vk-profile [role=tabpanel] .p-6 { padding: 16px; }
+  .vk-profile [role=tabpanel] .text-xl { font-size: 18px; line-height: 1.25; }
+  .vk-profile [role=tabpanel] .text-xl > div:first-child { display: none; }
+  .vk-profile [role=tabpanel] button:not([role]) { min-height: 44px; }
+}

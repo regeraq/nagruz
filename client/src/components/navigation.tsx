@@ -21,6 +21,7 @@ import { useCurrentUser, type UserData } from "@/hooks/useCurrentUser";
 import { useCatalog } from "@/hooks/useCatalog";
 
 interface NavigationProps {
+  hasGallery?: boolean;
   selectedDevice?: string;
   onDeviceChange?: (device: string) => void;
   availableDeviceIds?: string[];
@@ -35,10 +36,11 @@ const navLinkDefs = [
   { key: "nav_contacts" as const, id: "contact" },
 ];
 
-export function Navigation({ selectedDevice = "nu-100", onDeviceChange, availableDeviceIds = [] }: NavigationProps = {}) {
-  const { t } = useSiteContent();
+export function Navigation({ hasGallery = false, selectedDevice = new URLSearchParams(window.location.search).get("device") ?? "nu-100", onDeviceChange, availableDeviceIds = [] }: NavigationProps = {}) {
+  const { t, sectionVisible, sectionOrder } = useSiteContent();
   const { access } = useSiteAccess();
   const navLinks = navLinkDefs.map((link) => ({ id: link.id, label: t(link.key) }));
+  const [active, setActive] = useState("");
   const [isScrolled, setIsScrolled] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [location, setLocation] = useLocation();
@@ -46,94 +48,50 @@ export function Navigation({ selectedDevice = "nu-100", onDeviceChange, availabl
   
   const { data: products = [] } = useCatalog();
 
-  // Build devices list from products (dynamic, not hardcoded)
-  const allDevices = products
-    .filter((p: any) => p && p.id && p.name && p.isActive !== false)
-    .map((p: any) => ({ id: p.id, name: p.name }));
-  
-  // Filter to show only available devices
-  // FIXED: If availableDeviceIds is empty or not provided, show all devices (fallback)
-  const devices = availableDeviceIds.length > 0 
-    ? allDevices.filter(d => availableDeviceIds.includes(d.id))
-    : allDevices;
+  const devices = products.filter(p => !availableDeviceIds.length || availableDeviceIds.includes(p.id))
+    .sort((a,b)=>a.name.localeCompare(b.name, "ru", {numeric:true}));
+  const visibleNavLinks = navLinks.filter(link => sectionVisible(link.id) && (link.id !== "gallery" || hasGallery))
+    .sort((a,b)=>sectionOrder.indexOf(a.id)-sectionOrder.indexOf(b.id));
 
-  const currentProduct = products.find((p: any) => p.id === selectedDevice);
-  
-  // Check for gallery images - handle both array and string formats robustly
-  // Also check imageUrl field as fallback
-  const hasGallery = (() => {
-    if (!currentProduct) return false;
-    
-    // Check imageUrl first (main image)
-    const imageUrl = (currentProduct as any)?.imageUrl;
-    if (imageUrl && typeof imageUrl === 'string') {
-      const trimmed = imageUrl.trim();
-      if (trimmed.length > 0 && (trimmed.startsWith('http') || trimmed.startsWith('data:') || trimmed.startsWith('/'))) {
-        return true;
-      }
+  const visit = (id: string) => {
+    setIsMobileMenuOpen(false);
+    if (location !== "/") {
+      setLocation("/?device=" + encodeURIComponent(selectedDevice) + "#" + id);
+      return;
     }
-    
-    const images = (currentProduct as any)?.images;
-    if (!images) return false;
-    
-    // If already an array, check length
-    if (Array.isArray(images)) {
-      return images.filter((img: any) => {
-        if (!img) return false;
-        const str = String(img).trim();
-        return str.length > 0 && (str.startsWith('http') || str.startsWith('data:') || str.startsWith('/'));
-      }).length > 0;
-    }
-    
-    // If string, try to parse or check if it's a valid URL
-    if (typeof images === 'string') {
-      const trimmed = images.trim();
-      if (!trimmed) return false;
-      
-      // Check if it's a valid URL directly
-      if (trimmed.startsWith('http') || trimmed.startsWith('data:') || trimmed.startsWith('/')) {
-        return true;
-      }
-      
-      // Try to parse as JSON array
-      try {
-        const parsed = JSON.parse(trimmed);
-        if (Array.isArray(parsed)) {
-          return parsed.filter((img: any) => {
-            if (!img) return false;
-            const str = String(img).trim();
-            return str.length > 0 && (str.startsWith('http') || str.startsWith('data:') || str.startsWith('/'));
-          }).length > 0;
-        }
-        return false;
-      } catch {
-        return false;
-      }
-    }
-    
-    return false;
-  })();
-
-  // Filter nav links based on gallery availability
-  const visibleNavLinks = navLinks.filter(link => {
-    if (link.id === "gallery") {
-      return hasGallery;
-    }
-    return true;
-  });
+    const target = document.getElementById(id);
+    if (!target) return;
+    history.replaceState(history.state, "", window.location.pathname + window.location.search + "#" + id);
+    target.focus({preventScroll:true});
+    target.scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"});
+  };
 
   // Get current user
   const { data: userData, isLoading: isLoadingUser } = useCurrentUser();
 
   useEffect(() => {
-    const handleScroll = () => {
+    const update = () => {
       setIsScrolled(window.scrollY > 0);
+      if (location !== "/") return;
+      const current = visibleNavLinks.filter(({id}) => (document.getElementById(id)?.getBoundingClientRect().top ?? Infinity) <= 136);
+      setActive(current.at(-1)?.id ?? "hero");
     };
-    window.addEventListener("scroll", handleScroll);
-    return () => {
-      window.removeEventListener("scroll", handleScroll);
+    update();
+    window.addEventListener("scroll", update, {passive:true});
+    return () => window.removeEventListener("scroll", update);
+  }, [location, hasGallery, sectionOrder]);
+
+  useEffect(() => {
+    if (!isMobileMenuOpen) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setIsMobileMenuOpen(false);
+        document.getElementById("vk-menu-toggle")?.focus();
+      }
     };
-  }, []);
+    window.addEventListener("keydown", escape);
+    return () => window.removeEventListener("keydown", escape);
+  }, [isMobileMenuOpen]);
 
   const handleLogout = () => {
     clearLegacyTokens();
@@ -174,7 +132,7 @@ export function Navigation({ selectedDevice = "nu-100", onDeviceChange, availabl
           <div className="flex items-center justify-between h-14 sm:h-16 md:h-20">
             <div className="flex items-center gap-2 sm:gap-4">
               <button
-                onClick={() => setLocation("/")}
+                onClick={() => visit("hero")}
                 data-testid="button-logo"
                 className="flex items-center gap-2 rounded-md py-1"
               >
@@ -188,6 +146,7 @@ export function Navigation({ selectedDevice = "nu-100", onDeviceChange, availabl
                   <Button
                     variant="outline"
                     size="sm"
+                    disabled={!devices.length}
                     data-testid="button-device-selector"
                     className="flex items-center gap-1 sm:gap-2 text-xs sm:text-sm h-8 sm:h-9 px-2 sm:px-3"
                   >
@@ -201,7 +160,11 @@ export function Navigation({ selectedDevice = "nu-100", onDeviceChange, availabl
                   {devices.map((device) => (
                     <DropdownMenuItem
                       key={device.id}
-                      onClick={() => onDeviceChange?.(device.id)}
+                      onSelect={() => {
+                        setIsMobileMenuOpen(false);
+                        if (onDeviceChange) onDeviceChange(device.id);
+                        else setLocation("/?device=" + encodeURIComponent(device.id));
+                      }}
                       className={cn(
                         "text-sm py-2.5",
                         selectedDevice === device.id ? "bg-accent font-medium" : ""
@@ -221,25 +184,8 @@ export function Navigation({ selectedDevice = "nu-100", onDeviceChange, availabl
                   <Button
                     key={link.id}
                     variant="ghost"
-                    onClick={() => {
-                      if (location !== "/") {
-                        setLocation("/");
-                        setTimeout(() => {
-                          const el = document.getElementById(link.id);
-                          if (el) {
-                            const pos = el.getBoundingClientRect().top + window.pageYOffset - 80;
-                            window.scrollTo({ top: pos, behavior: "smooth" });
-                          }
-                        }, 100);
-                      } else {
-                        const el = document.getElementById(link.id);
-                        if (el) {
-                          const pos = el.getBoundingClientRect().top + window.pageYOffset - 80;
-                          window.scrollTo({ top: pos, behavior: "smooth" });
-                        }
-                      }
-                      setIsMobileMenuOpen(false);
-                    }}
+                    aria-current={active === link.id ? "location" : undefined}
+                    onClick={() => visit(link.id)}
                     className={cn(
                       "text-sm font-medium transition-all duration-200 relative",
                       "hover:bg-accent hover:text-accent-foreground",
@@ -320,6 +266,7 @@ export function Navigation({ selectedDevice = "nu-100", onDeviceChange, availabl
                 size="icon"
                 className="lg:hidden h-9 w-9"
                 onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
+                id="vk-menu-toggle" aria-expanded={isMobileMenuOpen}
                 aria-label={isMobileMenuOpen ? "Закрыть меню" : "Открыть меню"}
               >
                 {isMobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
@@ -330,7 +277,7 @@ export function Navigation({ selectedDevice = "nu-100", onDeviceChange, availabl
       </header>
 
       {isMobileMenuOpen && (
-        <div className="fixed inset-0 z-40 lg:hidden bg-background/98 backdrop-blur-md pt-14 sm:pt-16 animate-in slide-in-from-top overflow-y-auto">
+        <div className="fixed inset-0 z-40 lg:hidden bg-background pt-14 sm:pt-16 md:pt-20 animate-in slide-in-from-top overflow-y-auto">
           <div className="flex flex-col gap-1 p-4 pb-20">
             {/* Секция навигации */}
             <div className="text-xs uppercase tracking-wide text-muted-foreground mb-2 px-2">
@@ -341,33 +288,8 @@ export function Navigation({ selectedDevice = "nu-100", onDeviceChange, availabl
                 <Button
                   key={link.id}
                   variant="ghost"
-                  onClick={() => {
-                    if (location !== "/") {
-                      setLocation("/");
-                      setTimeout(() => {
-                        const element = document.getElementById(link.id);
-                        if (element) {
-                          const offset = 70;
-                          const elementPosition = element.getBoundingClientRect().top + window.pageYOffset;
-                          window.scrollTo({
-                            top: elementPosition - offset,
-                            behavior: "smooth",
-                          });
-                        }
-                      }, 100);
-                    } else {
-                      const element = document.getElementById(link.id);
-                      if (element) {
-                        const offset = 70;
-                        const elementPosition = element.getBoundingClientRect().top + window.pageYOffset;
-                        window.scrollTo({
-                          top: elementPosition - offset,
-                          behavior: "smooth",
-                        });
-                      }
-                    }
-                    setIsMobileMenuOpen(false);
-                  }}
+                  aria-current={active === link.id ? "location" : undefined}
+                    onClick={() => visit(link.id)}
                   className={cn(
                     "justify-start text-base h-12 w-full transition-colors rounded-xl",
                     "hover:bg-accent hover:text-accent-foreground active:scale-[0.98]"

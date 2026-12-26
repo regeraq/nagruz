@@ -9,6 +9,8 @@ export const MAX_CONTACT_FILES = 20;
 
 export const contactSubmissions = pgTable("contact_submissions", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").references(() => users.id, { onDelete: "set null" }),
+  productId: varchar("product_id"),
   name: text("name").notNull(),
   phone: text("phone").notNull(),
   email: text("email").notNull(),
@@ -23,6 +25,8 @@ export const contactSubmissions = pgTable("contact_submissions", {
 });
 
 export const insertContactSubmissionSchema = createInsertSchema(contactSubmissions).omit({
+  userId: true,
+  productId: true,
   mailStatus: true,
   mailAttempts: true,
   mailNextAt: true,

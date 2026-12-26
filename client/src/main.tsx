@@ -1,6 +1,8 @@
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import "./index.css";
+import "./atelier.css";
+import "./public-pages.css";
 import { installCsrfFetchInterceptor } from "./lib/csrf";
 
 // Сервер требует x-csrf-token на всех изменяющих /api-запросах. В коде десятки

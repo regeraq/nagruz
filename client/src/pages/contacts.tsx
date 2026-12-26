@@ -2,9 +2,7 @@ import { useState, useEffect, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { apiRequest } from "@/lib/queryClient";
-import { Breadcrumbs } from "@/components/breadcrumbs";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Separator } from "@/components/ui/separator";
+import { PublicIntro } from "@/components/public-intro";
 import { Phone, Mail, MapPin, Send, Clock, Loader2, MessageCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -100,7 +98,7 @@ export default function Contacts() {
       return tg ? { href: tg.url, display: tg.handle } : { href: value, display: value };
     }
     if (t === "address") return { href: `https://yandex.ru/maps/?text=${encodeURIComponent(value)}`, display: value };
-    if (value.startsWith("http://") || value.startsWith("https://")) return { href: value, display: value };
+    if (value.startsWith("http://") || value.startsWith("https://")) return { href: "", display: value };
     return { href: value, display: value };
   }
 
@@ -123,9 +121,15 @@ export default function Contacts() {
     }));
   }, [user?.id]);
 
+  useEffect(() => {
+    if (window.location.hash === "#contact") {
+      document.getElementById("contact")?.scrollIntoView();
+    }
+  }, [settingsData, siteContactsData]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    
+
     if (!consentPersonalData || !consentDataProcessing) {
       toast({
         title: "Ошибка",
@@ -134,7 +138,7 @@ export default function Contacts() {
       });
       return;
     }
-    
+
     setIsSubmitting(true);
     setSubmitSuccess(false);
 
@@ -161,7 +165,7 @@ export default function Contacts() {
         setConsentPersonalData(false);
         setConsentDataProcessing(false);
         setSubmitSuccess(true);
-        queryClient.invalidateQueries({ queryKey: ['/api/contact'] });
+        queryClient.invalidateQueries({ queryKey: ["/api/contact"] });
       }
     } catch (error: any) {
       toast({
@@ -175,311 +179,212 @@ export default function Contacts() {
   };
 
   return (
-    <div className="vk-info min-h-screen pt-16 sm:pt-20">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 md:px-8 py-8 sm:py-10 md:py-12">
-        <Breadcrumbs items={[{ label: t("contacts_crumb") }]} className="mb-6 sm:mb-8" />
-
-        <div className="vk-section-head">
-          <div className="vk-caption mb-4">
-            {t("contacts_badge")}
+    <main className="vk-info vk-public vk-contacts">
+      <PublicIntro crumb={t("contacts_crumb")} badge={t("contacts_badge")} title={t("contacts_title")} lead={introText} />
+      <div className="vk-split">
+        <aside>
+          {phoneHref && <div>
+            <h2><Phone /> {t("contacts_phone_title")}</h2>
+            <a href={phoneHref}>{contactPhone} <small>{t("contacts_phone_action")}</small></a>
+          </div>}
+          {emailHref && <div>
+            <h2><Mail /> {t("contacts_email_title")}</h2>
+            <a href={emailHref}>{contactEmail} <small>{t("contacts_email_action")}</small></a>
+            <p>{t("contacts_email_hint")}</p>
+          </div>}
+          {contactAddress && <div>
+            <h2><MapPin /> {t("contacts_address_title")}</h2>
+            <a href={`https://yandex.ru/maps/?text=${encodeURIComponent(contactAddress)}`} target="_blank" rel="noopener noreferrer">
+              {contactAddress} <small>{t("contacts_map_action")}</small>
+            </a>
+            {mapCaption && <p>{mapCaption}</p>}
+          </div>}
+          <div>
+            <h2><Clock /> {t("contacts_hours_title")}</h2>
+            <p>{workingHoursMain}</p>
           </div>
-          <h1 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-semibold mb-3 sm:mb-4 px-2">
-            {t("contacts_title")}
-          </h1>
-          <p className="text-base sm:text-lg text-muted-foreground max-w-3xl mx-auto px-2 whitespace-pre-line">
-            {introText}
-          </p>
-        </div>
-
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6 sm:gap-8 mb-10 sm:mb-12 md:mb-16">
-          {contactPhone && (
-            <Card>
-              <CardHeader>
-                <div className="flex items-center gap-3">
-                  <div className="w-12 h-12 rounded-lg bg-primary/10 flex items-center justify-center">
-                    <Phone className="h-6 w-6 text-primary" />
-                  </div>
-                  <div>
-                    <CardTitle>{t("contacts_phone_title")}</CardTitle>
-                  </div>
-                </div>
-              </CardHeader>
-              <CardContent>
-                <p className="text-lg font-semibold mb-2">{contactPhone}</p>
-                <p className="text-sm text-muted-foreground">{workingHoursMain}</p>
-                {phoneHref && (
-                  <Button variant="outline" className="mt-4 w-full" asChild>
-                    <a href={phoneHref}>{t("contacts_phone_action")}</a>
-                  </Button>
-                )}
-              </CardContent>
-            </Card>
-          )}
-
-          {contactEmail && (
-            <Card>
-              <CardHeader>
-                <div className="flex items-center gap-3">
-                  <div className="w-12 h-12 rounded-lg bg-primary/10 flex items-center justify-center">
-                    <Mail className="h-6 w-6 text-primary" />
-                  </div>
-                  <div>
-                    <CardTitle>{t("contacts_email_title")}</CardTitle>
-                  </div>
-                </div>
-              </CardHeader>
-              <CardContent>
-                <p className="text-lg font-semibold mb-2 break-all">{contactEmail}</p>
-                <p className="text-sm text-muted-foreground">
-                  {t("contacts_email_hint")}
-                </p>
-                {emailHref && (
-                  <Button variant="outline" className="mt-4 w-full" asChild>
-                    <a href={emailHref}>{t("contacts_email_action")}</a>
-                  </Button>
-                )}
-              </CardContent>
-            </Card>
-          )}
-
-          {contactAddress && (
-            <Card>
-              <CardHeader>
-                <div className="flex items-center gap-3">
-                  <div className="w-12 h-12 rounded-lg bg-primary/10 flex items-center justify-center">
-                    <MapPin className="h-6 w-6 text-primary" />
-                  </div>
-                  <div>
-                    <CardTitle>{t("contacts_address_title")}</CardTitle>
-                  </div>
-                </div>
-              </CardHeader>
-              <CardContent>
-                <p className="text-lg font-semibold mb-2 whitespace-pre-line">{contactAddress}</p>
-                {mapCaption && (
-                  <p className="text-sm text-muted-foreground">{mapCaption}</p>
-                )}
-                <Button variant="outline" className="mt-4 w-full" asChild>
-                  <a
-                    href={`https://yandex.ru/maps/?text=${encodeURIComponent(contactAddress)}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    {t("contacts_map_action")}
-                  </a>
-                </Button>
-              </CardContent>
-            </Card>
-          )}
-        </div>
-
-        <Separator className="my-10 sm:my-12 md:my-16" />
-
-        <div className="grid sm:grid-cols-2 gap-6 sm:gap-8 md:gap-12 mb-10 sm:mb-12 md:mb-16">
-          <Card>
-            <CardHeader className="p-4 sm:p-6">
-              <CardTitle className="text-base sm:text-lg md:text-xl">{t("contacts_hours_title")}</CardTitle>
-            </CardHeader>
-            <CardContent className="p-4 sm:p-6">
-              <div className="flex items-start gap-3">
-                <Clock className="h-4 w-4 sm:h-5 sm:w-5 text-primary flex-shrink-0 mt-1" />
-                <p className="text-sm sm:text-base whitespace-pre-line">{workingHoursMain}</p>
-              </div>
-            </CardContent>
-          </Card>
-
           {(extraContacts.length > 0 || contactTelegram) && (
-            <Card>
-              <CardHeader className="p-4 sm:p-6">
-                <CardTitle className="text-base sm:text-lg md:text-xl">{t("contacts_extra_title")}</CardTitle>
-              </CardHeader>
-              <CardContent className="p-4 sm:p-6">
-                <div className="space-y-3 sm:space-y-4">
-                  {contactTelegram && !extraContacts.some((c) => (c.type || "").toLowerCase() === "telegram") && (() => {
-                    const tg = normalizeTelegram(contactTelegram);
-                    return tg ? (
-                      <div className="flex items-center gap-3">
-                        <Send className="h-4 w-4 sm:h-5 sm:w-5 text-primary flex-shrink-0" />
-                        <div className="min-w-0">
-                          <p className="font-medium text-sm sm:text-base">Telegram</p>
-                          <a
-                            href={tg.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-xs sm:text-sm text-primary hover:underline break-all"
-                          >
-                            {tg.handle}
-                          </a>
-                        </div>
-                      </div>
-                    ) : null;
-                  })()}
+            <div className="space-y-3 sm:space-y-4">
+              <h2>{t("contacts_extra_title")}</h2>
+              {contactTelegram && !extraContacts.some((c) => (c.type || "").toLowerCase() === "telegram") && (() => {
+                const tg = normalizeTelegram(contactTelegram);
+                return tg ? (
+                  <div className="flex items-center gap-3">
+                    <Send className="h-4 w-4 sm:h-5 sm:w-5 text-primary flex-shrink-0" />
+                    <div className="min-w-0">
+                      <p className="font-medium text-sm sm:text-base">Telegram</p>
+                      <a
+                        href={tg.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-xs sm:text-sm text-primary hover:underline break-all"
+                      >
+                        {tg.handle}
+                      </a>
+                    </div>
+                  </div>
+                ) : null;
+              })()}
 
-                  {extraContacts.map((c) => {
-                    const Icon = iconForType(c.type);
-                    const { href, display } = renderContactLink(c.type, c.value);
-                    const isExternal = href.startsWith("http://") || href.startsWith("https://");
-                    return (
-                      <div key={c.id} className="flex items-center gap-3">
-                        <Icon className="h-4 w-4 sm:h-5 sm:w-5 text-primary flex-shrink-0" />
-                        <div className="min-w-0">
-                          <p className="font-medium text-sm sm:text-base">{c.label || c.type}</p>
-                          <a
-                            href={href}
-                            target={isExternal ? "_blank" : undefined}
-                            rel={isExternal ? "noopener noreferrer" : undefined}
-                            className="text-xs sm:text-sm text-primary hover:underline break-all"
-                          >
-                            {display}
-                          </a>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </CardContent>
-            </Card>
+              {extraContacts.map((c) => {
+                const Icon = iconForType(c.type);
+                const { href, display } = renderContactLink(c.type, c.value);
+                const isExternal = href.startsWith("http://") || href.startsWith("https://");
+                return (
+                  <div key={c.id} className="flex items-center gap-3">
+                    <Icon className="h-4 w-4 sm:h-5 sm:w-5 text-primary flex-shrink-0" />
+                    <div className="min-w-0">
+                      <p className="font-medium text-sm sm:text-base">{c.label || c.type}</p>
+                      <a
+                        href={href || undefined}
+                        target={isExternal ? "_blank" : undefined}
+                        rel={isExternal ? "noopener noreferrer" : undefined}
+                        className="text-xs sm:text-sm text-primary hover:underline break-all"
+                      >
+                        {display}
+                      </a>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           )}
-        </div>
+        </aside>
 
-        <Card className=" bg-primary/5 border-primary/20">
-          <CardHeader className="p-4 sm:p-6">
-            <CardTitle className="text-base sm:text-lg md:text-xl">{t("contacts_form_title")}</CardTitle>
-          </CardHeader>
-          <CardContent className="p-4 sm:p-6">
-            {submitSuccess && (
-              <Alert className="mb-4">
-                <AlertDescription className="text-xs sm:text-sm">
-                  Заявка принята. Мы свяжемся с вами в ближайшее время.
-                </AlertDescription>
-              </Alert>
-            )}
-            
-            <form onSubmit={handleSubmit} className="space-y-3 sm:space-y-4" id="contact">
-              <div className="grid sm:grid-cols-2 gap-3 sm:gap-4">
-                <div>
-                  <Label htmlFor="name" className="text-xs sm:text-sm">Имя *</Label>
-                  <Input
-                    id="name"
-                    value={formData.name}
-                    onChange={(e) => setFormData({...formData, name: e.target.value})}
-                    placeholder="Ваше имя"
-                    required
-                    data-testid="input-contact-name"
-                    className="h-11 sm:h-12 text-sm mt-1.5 sm:mt-2"
-                  />
-                </div>
-                <div>
-                  <Label htmlFor="email" className="text-xs sm:text-sm">Email *</Label>
-                  <Input
-                    id="email"
-                    type="email"
-                    value={formData.email}
-                    onChange={(e) => setFormData({...formData, email: e.target.value})}
-                    placeholder="your@email.com"
-                    required
-                    data-testid="input-contact-email"
-                    className="h-11 sm:h-12 text-sm mt-1.5 sm:mt-2"
-                  />
-                </div>
-              </div>
+        <section id="contact">
+          <h2 className="mb-6">{t("contacts_form_title")}</h2>
+          {submitSuccess && (
+            <Alert className="mb-4">
+              <AlertDescription className="text-xs sm:text-sm">
+                Заявка принята. Мы свяжемся с вами в ближайшее время.
+              </AlertDescription>
+            </Alert>
+          )}
 
-              <div className="grid sm:grid-cols-2 gap-3 sm:gap-4">
-                <div>
-                  <Label htmlFor="phone" className="text-xs sm:text-sm">Телефон *</Label>
-                  <Input
-                    id="phone"
-                    value={formData.phone}
-                    onChange={(e) => setFormData({...formData, phone: e.target.value})}
-                    placeholder="+7 (XXX) XXX-XX-XX"
-                    required
-                    data-testid="input-contact-phone"
-                    className="h-11 sm:h-12 text-sm mt-1.5 sm:mt-2"
-                  />
-                </div>
-                <div>
-                  <Label htmlFor="company" className="text-xs sm:text-sm">Компания</Label>
-                  <Input
-                    id="company"
-                    value={formData.company}
-                    onChange={(e) => setFormData({...formData, company: e.target.value})}
-                    placeholder="Название компании"
-                    data-testid="input-contact-company"
-                    className="h-11 sm:h-12 text-sm mt-1.5 sm:mt-2"
-                  />
-                </div>
-              </div>
-
+          <form onSubmit={handleSubmit} className="space-y-4 sm:space-y-6">
+            <div className="grid sm:grid-cols-2 gap-3 sm:gap-4">
               <div>
-                <Label htmlFor="message" className="text-xs sm:text-sm">Сообщение *</Label>
-                <Textarea
-                  id="message"
-                  value={formData.message}
-                  onChange={(e) => setFormData({...formData, message: e.target.value})}
-                  placeholder="Опишите вашу задачу или вопрос..."
+                <Label htmlFor="name" className="text-xs sm:text-sm">Имя *</Label>
+                <Input
+                  id="name" minLength={2} autoComplete="name"
+                  value={formData.name}
+                  onChange={(e) => setFormData({...formData, name: e.target.value})}
+                  placeholder="Ваше имя"
                   required
-                  rows={5}
-                  data-testid="textarea-contact-message"
-                  className="text-sm mt-1.5 sm:mt-2 min-h-[120px] sm:min-h-[140px]"
+                  data-testid="input-contact-name"
+                  className="h-11 sm:h-12 text-sm mt-1.5 sm:mt-2"
                 />
               </div>
-
-              <div className="space-y-3">
-                <div className="flex items-start gap-2">
-                  <Checkbox
-                    id="consent-personal-data-contacts"
-                    checked={consentPersonalData}
-                    onCheckedChange={(checked) => setConsentPersonalData(checked === true)}
-                    className="mt-1"
-                    required
-                  />
-                  <Label htmlFor="consent-personal-data-contacts" className="text-xs sm:text-sm leading-relaxed cursor-pointer">
-                    Я даю согласие на обработку персональных данных *
-                  </Label>
-                </div>
-                <div className="flex items-start gap-2">
-                  <Checkbox
-                    id="consent-data-processing-contacts"
-                    checked={consentDataProcessing}
-                    onCheckedChange={(checked) => setConsentDataProcessing(checked === true)}
-                    className="mt-1"
-                    required
-                  />
-                  <Label htmlFor="consent-data-processing-contacts" className="text-xs sm:text-sm leading-relaxed cursor-pointer">
-                    Я принимаю условия{" "}
-                    <a href="/data-processing-policy" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">
-                      Политики обработки персональных данных
-                    </a>{" "}
-                    и{" "}
-                    <a href="/privacy-policy" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">
-                      Политики конфиденциальности
-                    </a> *
-                  </Label>
-                </div>
+              <div>
+                <Label htmlFor="email" className="text-xs sm:text-sm">Электронная почта *</Label>
+                <Input
+                  id="email" autoComplete="email"
+                  type="email"
+                  value={formData.email}
+                  onChange={(e) => setFormData({...formData, email: e.target.value})}
+                  placeholder="name@company.ru"
+                  required
+                  data-testid="input-contact-email"
+                  className="h-11 sm:h-12 text-sm mt-1.5 sm:mt-2"
+                />
               </div>
+            </div>
 
-              <Button 
-                type="submit" 
-                disabled={isSubmitting || !consentPersonalData || !consentDataProcessing}
-                data-testid="button-submit-contact"
-                className="w-full h-11 sm:h-12 text-sm sm:text-base"
-              >
-                {isSubmitting ? (
-                  <>
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    Отправка...
-                  </>
-                ) : (
-                  <>
-                    <Send className="mr-2 h-4 w-4" />
-                    {t("contacts_form_submit")}
-                  </>
-                )}
-              </Button>
-            </form>
-          </CardContent>
-        </Card>
+            <div className="grid sm:grid-cols-2 gap-3 sm:gap-4">
+              <div>
+                <Label htmlFor="phone" className="text-xs sm:text-sm">Телефон *</Label>
+                <Input
+                  id="phone" type="tel" minLength={10} autoComplete="tel"
+                  value={formData.phone}
+                  onChange={(e) => setFormData({...formData, phone: e.target.value})}
+                  placeholder="+7 (XXX) XXX-XX-XX"
+                  required
+                  data-testid="input-contact-phone"
+                  className="h-11 sm:h-12 text-sm mt-1.5 sm:mt-2"
+                />
+              </div>
+              <div>
+                <Label htmlFor="company" className="text-xs sm:text-sm">Компания</Label>
+                <Input
+                  id="company" autoComplete="organization"
+                  value={formData.company}
+                  onChange={(e) => setFormData({...formData, company: e.target.value})}
+                  placeholder="Название компании"
+                  data-testid="input-contact-company"
+                  className="h-11 sm:h-12 text-sm mt-1.5 sm:mt-2"
+                />
+              </div>
+            </div>
+
+            <div>
+              <Label htmlFor="message" className="text-xs sm:text-sm">Сообщение *</Label>
+              <Textarea
+                id="message" minLength={10}
+                value={formData.message}
+                onChange={(e) => setFormData({...formData, message: e.target.value})}
+                placeholder="Опишите задачу или вопрос, минимум 10 символов"
+                required
+                rows={5}
+                data-testid="textarea-contact-message"
+                className="text-sm mt-1.5 sm:mt-2 min-h-[120px] sm:min-h-[140px]"
+              />
+            </div>
+
+            <div className="space-y-3">
+              <div className="flex items-start gap-2">
+                <Checkbox
+                  id="consent-personal-data-contacts"
+                  checked={consentPersonalData}
+                  onCheckedChange={(checked) => setConsentPersonalData(checked === true)}
+                  className="mt-1"
+                  required
+                />
+                <Label htmlFor="consent-personal-data-contacts" className="text-xs sm:text-sm leading-relaxed cursor-pointer">
+                  Я даю согласие на обработку персональных данных *
+                </Label>
+              </div>
+              <div className="flex items-start gap-2">
+                <Checkbox
+                  id="consent-data-processing-contacts"
+                  checked={consentDataProcessing}
+                  onCheckedChange={(checked) => setConsentDataProcessing(checked === true)}
+                  className="mt-1"
+                  required
+                />
+                <Label htmlFor="consent-data-processing-contacts" className="text-xs sm:text-sm leading-relaxed cursor-pointer">
+                  Я принимаю условия{" "}
+                  <a href="/data-processing-policy" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">
+                    Политики обработки персональных данных
+                  </a>{" "}
+                  и{" "}
+                  <a href="/privacy-policy" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">
+                    Политики конфиденциальности
+                  </a> *
+                </Label>
+              </div>
+            </div>
+
+            <Button
+              type="submit"
+              disabled={isSubmitting || !consentPersonalData || !consentDataProcessing}
+              data-testid="button-submit-contact"
+              className="w-full h-11 sm:h-12 text-sm sm:text-base"
+            >
+              {isSubmitting ? (
+                <>
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  Отправка...
+                </>
+              ) : (
+                <>
+                  <Send className="mr-2 h-4 w-4" />
+                  {t("contacts_form_submit")}
+                </>
+              )}
+            </Button>
+          </form>
+        </section>
       </div>
-    </div>
+    </main>
   );
 }

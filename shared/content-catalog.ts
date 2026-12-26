@@ -108,8 +108,8 @@ export const CONTENT_GROUPS: ContentGroupDef[] = [
     label: "Главная — герой и назначение",
     items: [
       { key: "home_hero_badge", label: "Бейдж над заголовком", fallback: "Нагрузочные устройства", section: "hero" },
-      { key: "home_hero_cta", label: "Кнопка «получить спецификацию»", fallback: "Получить спецификацию", section: "hero" },
-      { key: "home_hero_cta_secondary", label: "Кнопка «характеристики»", fallback: "Технические характеристики", section: "hero" },
+      { key: "home_hero_cta", label: "Кнопка запроса предложения", fallback: "Запросить КП", section: "hero" },
+      { key: "home_hero_cta_secondary", label: "Кнопка «характеристики»", fallback: "Все характеристики", section: "hero" },
       { key: "home_hero_buy", label: "Кнопка «Купить»", fallback: "Купить", section: "hero" },
       { key: "home_hero_scroll", label: "Подсказка прокрутки", fallback: "Прокрутите вниз", section: "hero" },
       { key: "home_hero_unit_kw", label: "Единица мощности", fallback: "кВт", section: "hero" },
@@ -279,6 +279,9 @@ export const CONTENT_GROUPS: ContentGroupDef[] = [
     id: "about",
     label: "О компании",
     items: [
+      { key: "about_image", label: "Фотография компании", fallback: "", section: "about", hint: "Путь к изображению на сайте или HTTPS-ссылка. Оставьте пустым, чтобы убрать." },
+      { key: "about_link", label: "Ссылка под описанием", fallback: "", section: "about", hint: "Например, /contacts или HTTPS-ссылка. Пустое поле скрывает кнопку." },
+      { key: "about_link_label", label: "Подпись ссылки", fallback: "Подробнее", section: "about" },
       { key: "about_crumb", label: "Хлебные крошки", fallback: "О нас", section: "about" },
       { key: "about_badge", label: "Бейдж", fallback: "О компании", section: "about" },
       { key: "about_title", label: "Заголовок", fallback: "Надёжный партнёр в энергетике", section: "about" },

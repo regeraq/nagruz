@@ -1,16 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
-import { RotateCcw, Plus, Trash2, Search, Check, Loader2 } from "lucide-react";
+import { RotateCcw, Plus, Trash2, Search, ArrowUp, ArrowDown } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
 import {
   CONTENT_GROUPS,
   CONTENT_PAGES,
   SECTION_LABELS,
-  getContentFallback,
+  getContentField, getContentFallback,
   getContentKind,
   parseFaqText,
   parseLineList,
@@ -21,22 +21,10 @@ import {
   serializeStatLines,
   serializeTitleDescLines,
   type ContentField,
-  type FaqParsedItem,
 } from "@shared/content-catalog";
 
-interface ContentItem {
-  key: string;
-  value: string;
-  page?: string | null;
-  section?: string | null;
-  updatedAt?: string | null;
-}
-
-interface Props {
-  items: ContentItem[];
-}
-
-type SaveState = "idle" | "saving" | "saved" | "error";
+import { contentError, homeBlocks, readLayout, type ContentWorkspace } from "@shared/content-workspace";
+import { Preview } from "./content-preview";
 
 function fieldMatches(preset: ContentField, query: string, current: string): boolean {
   if (!query) return true;
@@ -44,126 +32,94 @@ function fieldMatches(preset: ContentField, query: string, current: string): boo
   return hay.includes(query);
 }
 
-export function ContentManager({ items }: Props) {
+const endpoint = "/api/admin/content-workspace";
+
+export function ContentManager() {
+  const workspace = useQuery<ContentWorkspace>({
+    queryKey: [endpoint],
+    queryFn: async () => (await apiRequest("GET", endpoint)).json(),
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+  });
+  if (workspace.isError) return <Button onClick={() => workspace.refetch()}>Повторить загрузку редактора</Button>;
+  if (!workspace.data) return <p role="status">Загружаем страницы…</p>;
+  return <Editor initial={workspace.data} />;
+}
+
+function Editor({ initial }: { initial: ContentWorkspace }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
-
-  const byKey = useMemo(() => {
-    const map = new Map<string, ContentItem>();
-    for (const it of items || []) if (it?.key) map.set(it.key, it);
-    return map;
-  }, [items]);
-
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [saveState, setSaveState] = useState<Record<string, SaveState>>({});
-  const [pageId, setPageId] = useState(CONTENT_PAGES[0].id);
+  const [workspace, setWorkspace] = useState(initial);
+  const [drafts, setDrafts] = useState(workspace.draft);
+  const [pending, setPending] = useState(false);
+  const [preview, setPreview] = useState(false);
   const [query, setQuery] = useState("");
-  const timers = useRef<Record<string, number>>({});
-  const draftsRef = useRef(drafts);
-  draftsRef.current = drafts;
+  const [pageId, setPageId] = useState("home");
+  const byKey = workspace.published;
+  const customItems = Object.keys(byKey).filter(key => key !== "home_layout" && !getContentField(key)).map(key => ({ key }));
+  const baseline = (key: string) => byKey[key] || getContentFallback(key);
+  const currentValue = (key: string) => drafts[key] ?? baseline(key);
+  const isDirty = (key: string) => Object.hasOwn(drafts, key);
+  const isCustomized = (key: string) => Object.hasOwn(byKey, key);
+  const dirty = JSON.stringify(drafts) !== JSON.stringify(workspace.draft);
+  const count = Object.keys(drafts).length;
+  const layout = readLayout(currentValue("home_layout"));
 
   useEffect(() => {
-    setDrafts((prev) => {
-      const next: Record<string, string> = {};
-      for (const [k, v] of Object.entries(prev)) {
-        const remote = byKey.get(k)?.value ?? getContentFallback(k);
-        if (v !== remote) next[k] = v;
+    if (!dirty) return;
+    function leave(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+    function navigate(event: MouseEvent) {
+      const target = event.target as Element;
+      if (target.closest('a, [data-tab-id]:not([data-tab-id="content"]), .vk-office-head button, .vk-header button, [role=menuitem]') &&
+        !confirm("Выйти из редактора без сохранения правок?")) {
+        event.preventDefault();
+        event.stopPropagation();
       }
-      return next;
-    });
-  }, [byKey]);
-
-  useEffect(() => {
+    }
+    window.addEventListener("beforeunload", leave);
+    document.addEventListener("click", navigate, true);
     return () => {
-      for (const id of Object.values(timers.current)) window.clearTimeout(id);
+      window.removeEventListener("beforeunload", leave);
+      document.removeEventListener("click", navigate, true);
     };
-  }, []);
-
-  const knownKeys = useMemo(() => {
-    const s = new Set<string>();
-    for (const g of CONTENT_GROUPS) for (const i of g.items) s.add(i.key);
-    return s;
-  }, []);
-
-  const customItems = useMemo(
-    () => (items || []).filter((it) => it?.key && !knownKeys.has(it.key)),
-    [items, knownKeys],
-  );
-
-  const storedValue = (key: string): string => byKey.get(key)?.value ?? "";
-  const baseline = (key: string): string => storedValue(key) || getContentFallback(key);
-  const currentValue = (key: string): string => (key in drafts ? drafts[key] : baseline(key));
-  const isDirty = (key: string): boolean => key in drafts && drafts[key] !== baseline(key);
-  const isCustomized = (key: string): boolean => byKey.has(key);
+  }, [dirty]);
 
   function setDraft(key: string, value: string) {
-    setDrafts((prev) => ({ ...prev, [key]: value }));
-    setSaveState((prev) => ({ ...prev, [key]: "idle" }));
-  }
-
-  async function persist(key: string, value: string, page?: string, section?: string) {
-    await apiRequest("PUT", `/api/admin/content/${encodeURIComponent(key)}`, {
-      value,
-      page: page || byKey.get(key)?.page || "",
-      section: section || byKey.get(key)?.section || "",
+    setDrafts(previous => {
+      const next = { ...previous, [key]: value };
+      if (value === baseline(key)) delete next[key];
+      return next;
     });
   }
 
-  async function saveNow(key: string, page?: string, section?: string) {
-    const value = key in draftsRef.current ? draftsRef.current[key] : currentValue(key);
-    setSaveState((prev) => ({ ...prev, [key]: "saving" }));
+  function resetOne(key: string, label: string) {
+    if (confirm("Вернуть стандартное значение поля «" + label + "» в черновике?")) setDraft(key, getContentFallback(key));
+  }
+
+  async function save(action: "publish" | "draft" | "undo") {
+    const error = contentError(drafts, action === "publish");
+    if (action !== "undo" && error) return toast({title:error, variant:"destructive"});
+    if (action === "publish" && !confirm("Опубликовать изменения всех страниц? Полей: " + count)) return;
+    if (action === "undo" && !confirm("Отменить последнюю публикацию? Текущий черновик будет очищен.")) return;
+    setPending(true);
     try {
-      await persist(key, value, page, section);
-      queryClient.invalidateQueries({ queryKey: ["/api/admin/content"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/content"] });
-      // Пока запрос шёл, админ мог продолжить печатать — такой черновик терять нельзя.
-      setDrafts((prev) => {
-        if (!(key in prev) || prev[key] !== value) return prev;
-        const next = { ...prev };
-        delete next[key];
-        return next;
-      });
-      setSaveState((prev) => ({ ...prev, [key]: "saved" }));
-      window.setTimeout(() => {
-        setSaveState((prev) => (prev[key] === "saved" ? { ...prev, [key]: "idle" } : prev));
-      }, 1600);
-    } catch (e: any) {
-      setSaveState((prev) => ({ ...prev, [key]: "error" }));
-      toast({ title: "Не удалось сохранить", description: e?.message || "Попробуйте ещё раз", variant: "destructive" });
-    }
-  }
-
-  function scheduleSave(key: string, page?: string, section?: string) {
-    window.clearTimeout(timers.current[key]);
-    timers.current[key] = window.setTimeout(() => {
-      void saveNow(key, page, section);
-    }, 700);
-  }
-
-  function onTextChange(key: string, value: string, page?: string, section?: string) {
-    setDraft(key, value);
-    scheduleSave(key, page, section);
-  }
-
-  async function resetOne(key: string, label: string) {
-    window.clearTimeout(timers.current[key]);
-    if (!byKey.has(key) && !(key in drafts)) return;
-    if (!confirm(`Вернуть исходный текст для «${label}»?`)) return;
-    try {
-      if (byKey.has(key)) {
-        await apiRequest("DELETE", `/api/admin/content/${encodeURIComponent(key)}`);
+      const response = await apiRequest("PUT", endpoint, {action, version: workspace.version, changes: drafts});
+      const next: ContentWorkspace = await response.json();
+      setWorkspace(next);
+      setDrafts(next.draft);
+      queryClient.setQueryData([endpoint], next);
+      if (action !== "draft") {
+        queryClient.invalidateQueries({queryKey:["/api/content"]});
+        queryClient.invalidateQueries({queryKey:["/api/admin/content"]});
       }
-      queryClient.invalidateQueries({ queryKey: ["/api/admin/content"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/content"] });
-      setDrafts((prev) => {
-        const next = { ...prev };
-        delete next[key];
-        return next;
-      });
-      setSaveState((prev) => ({ ...prev, [key]: "saved" }));
-    } catch (e: any) {
-      toast({ title: "Не удалось вернуть", description: e?.message || "Ошибка", variant: "destructive" });
-    }
+      toast({title: action === "draft" ? "Черновик сохранён" : action === "undo" ? "Предыдущая версия восстановлена" : "Изменения опубликованы"});
+    } catch (error) {
+      toast({title:"Не удалось сохранить", description: error instanceof Error ? error.message : "Повторите попытку", variant:"destructive"});
+    } finally { setPending(false); }
   }
 
   const q = query.trim().toLowerCase();
@@ -196,7 +152,16 @@ export function ContentManager({ items }: Props) {
   }, [q, drafts, byKey]);
 
   return (
-    <div className="space-y-4">
+    <fieldset disabled={pending} className="space-y-4 min-w-0">
+      <div className="sticky top-14 sm:top-16 md:top-20 z-10 flex flex-wrap items-center gap-2 py-3 bg-background border-b">
+        <p role="status" className="mr-auto text-sm text-muted-foreground">{dirty ? "Есть несохранённые правки" : count ? "Черновик сохранён" : "Опубликованная версия"}{count ? " · " + count : ""}</p>
+        <Button size="sm" variant="outline" onClick={() => setPreview(true)}>Предпросмотр</Button>
+        <Button size="sm" variant="outline" disabled={!dirty} onClick={() => save("draft")}>Сохранить черновик</Button>
+        <Button size="sm" disabled={!count} onClick={() => save("publish")}>Опубликовать</Button>
+        {workspace.canUndo && <Button size="sm" variant="ghost" onClick={() => save("undo")}><RotateCcw />Откатить</Button>}
+      </div>
+      {preview && <Preview page={pageId} content={{ ...byKey, ...drafts }} close={() => setPreview(false)} />}
+
       <div className="relative">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
         <Input
@@ -212,7 +177,7 @@ export function ContentManager({ items }: Props) {
         </p>
       )}
 
-      <div className="grid lg:grid-cols-[220px_1fr] gap-4">
+      <div className="grid lg:grid-cols-[190px_minmax(0,1fr)] gap-4">
         <nav className="flex lg:flex-col gap-1 overflow-x-auto lg:overflow-visible pb-1">
           {CONTENT_PAGES.map((page) => {
             const active = page.id === pageId;
@@ -220,7 +185,7 @@ export function ContentManager({ items }: Props) {
               <button
                 key={page.id}
                 type="button"
-                onClick={() => setPageId(page.id)}
+                aria-pressed={active} onClick={() => {setQuery(''); setPageId(page.id);}}
                 className={`text-left rounded-lg px-3 py-2 text-sm whitespace-nowrap transition-colors ${
                   active
                     ? "bg-primary text-primary-foreground"
@@ -241,11 +206,33 @@ export function ContentManager({ items }: Props) {
             <div>
               <h3 className="text-lg font-semibold">{activePage.label}</h3>
               <p className="text-sm text-muted-foreground">
-                Поменяли текст — он сам сохранится через секунду. «Как было» возвращает исходный вариант.
+                Черновик доступен администраторам. Публикация обновит все изменённые страницы. Пустое поле возвращает стандартный текст.
               </p>
             </div>
           )}
 
+          {!q && pageId === "home" && <details className="rounded-lg border p-3">
+            <summary className="cursor-pointer font-medium">Порядок и видимость секций</summary>
+            <p className="text-sm text-muted-foreground my-3">Выбор модели открывает страницу, заявка завершает её. Характеристики всегда доступны.</p>
+            {layout.map((row,index) => {
+              function move(direction: number) {
+                const next = [...layout];
+                next.splice(index, 1);
+                next.splice(index + direction, 0, row);
+                setDraft("home_layout", JSON.stringify(next));
+              }
+              return <div key={row.id} className="flex items-center gap-2 py-2 border-t">
+                <label className="flex items-center gap-2 text-sm flex-1">
+                  <input type="checkbox" className="size-5 shrink-0" checked={row.visible} disabled={row.id === "specifications"}
+                    onChange={() => setDraft("home_layout", JSON.stringify(layout.map(item => item === row ? {...row, visible: !row.visible} : item)))} />
+                  {homeBlocks[row.id]}
+                </label>
+                <Button size="icon" variant="outline" aria-label={homeBlocks[row.id] + " выше"} disabled={!index} onClick={() => move(-1)}><ArrowUp /></Button>
+                <Button size="icon" variant="outline" aria-label={homeBlocks[row.id] + " ниже"} disabled={index === layout.length - 1} onClick={() => move(1)}><ArrowDown /></Button>
+              </div>;
+            })}
+            <Button variant="ghost" size="sm" onClick={() => setDraft("home_layout", "")}>Стандартный порядок</Button>
+          </details>}
           {visiblePages.length === 0 && (
             <p className="text-sm text-muted-foreground">Ничего не нашли. Попробуйте другие слова с сайта.</p>
           )}
@@ -262,10 +249,8 @@ export function ContentManager({ items }: Props) {
                   bySection.set(sid, list);
                 }
                 return Array.from(bySection.entries()).map(([sid, fields]) => (
-                  <section key={`${page.id}-${group.id}-${sid}`} className="space-y-3">
-                    <h4 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">
-                      {SECTION_LABELS[sid] || group.label}
-                    </h4>
+                  <details key={`${page.id}-${group.id}-${sid}`} open={!!q} className="space-y-3 border-t pt-4">
+                    <summary className="cursor-pointer font-medium">{SECTION_LABELS[sid] || group.label}</summary>
                     {fields.map((preset) => (
                       <FieldEditor
                         key={preset.key}
@@ -273,15 +258,11 @@ export function ContentManager({ items }: Props) {
                         value={currentValue(preset.key)}
                         dirty={isDirty(preset.key)}
                         customized={isCustomized(preset.key)}
-                        state={saveState[preset.key] || "idle"}
-                        onChange={(value) => onTextChange(preset.key, value, group.id, preset.section)}
-                        onBlur={() => {
-                          if (isDirty(preset.key)) void saveNow(preset.key, group.id, preset.section);
-                        }}
+                        onChange={(value) => setDraft(preset.key, value)}
                         onReset={() => resetOne(preset.key, preset.label)}
                       />
                     ))}
-                  </section>
+                  </details>
                 ));
               })}
             </div>
@@ -297,43 +278,16 @@ export function ContentManager({ items }: Props) {
                   value={currentValue(it.key)}
                   dirty={isDirty(it.key)}
                   customized
-                  state={saveState[it.key] || "idle"}
-                  onChange={(value) => onTextChange(it.key, value, it.page || undefined, it.section || undefined)}
-                  onBlur={() => {
-                    if (isDirty(it.key)) void saveNow(it.key, it.page || undefined, it.section || undefined);
-                  }}
-                  onReset={() => resetOne(it.key, it.key)}
+                        onChange={(value) => setDraft(it.key, value)}
+                        onReset={() => resetOne(it.key, it.key)}
                 />
               ))}
             </section>
           )}
         </div>
       </div>
-    </div>
+    </fieldset>
   );
-}
-
-function SaveMark({ state }: { state: SaveState }) {
-  if (state === "saving") {
-    return (
-      <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-        <Loader2 className="w-3 h-3 animate-spin" />
-        Сохраняю…
-      </span>
-    );
-  }
-  if (state === "saved") {
-    return (
-      <span className="inline-flex items-center gap-1 text-xs text-emerald-600">
-        <Check className="w-3 h-3" />
-        Сохранено
-      </span>
-    );
-  }
-  if (state === "error") {
-    return <span className="text-xs text-destructive">Не сохранилось</span>;
-  }
-  return null;
 }
 
 function FieldEditor({
@@ -341,18 +295,14 @@ function FieldEditor({
   value,
   dirty,
   customized,
-  state,
   onChange,
-  onBlur,
   onReset,
 }: {
   preset: ContentField;
   value: string;
   dirty: boolean;
   customized: boolean;
-  state: SaveState;
   onChange: (value: string) => void;
-  onBlur: () => void;
   onReset: () => void;
 }) {
   const kind = getContentKind(preset.key);
@@ -366,43 +316,42 @@ function FieldEditor({
           )}
         </div>
         <div className="flex items-center gap-2 flex-shrink-0">
-          <SaveMark state={state} />
           {(customized || dirty) && (
             <Button type="button" size="sm" variant="ghost" onClick={onReset} title="Вернуть исходный текст">
               <RotateCcw className="w-3.5 h-3.5 mr-1" />
-              Как было
+              Сбросить
             </Button>
           )}
         </div>
       </div>
 
       {kind === "list" && (
-        <ListEditor value={value} onChange={onChange} onBlur={onBlur} placeholder="Новый пункт" />
+        <ListEditor value={value} onChange={onChange} placeholder="Новый пункт" />
       )}
       {kind === "cards" && (
-        <CardsEditor value={value} onChange={onChange} onBlur={onBlur} />
+        <CardsEditor value={value} onChange={onChange} />
       )}
       {(kind === "stats" || kind === "stats3") && (
-        <StatsEditor value={value} withDescription={kind === "stats3"} onChange={onChange} onBlur={onBlur} />
+        <StatsEditor value={value} withDescription={kind === "stats3"} onChange={onChange} />
       )}
       {kind === "faq" && (
-        <FaqEditor value={value} onChange={onChange} onBlur={onBlur} />
+        <FaqEditor value={value} onChange={onChange} />
       )}
       {kind === "text" && (
         preset.multiline ? (
           <Textarea
+            aria-label={preset.label}
             value={value}
             placeholder={preset.fallback || "Текст на сайте"}
             rows={preset.rows || 4}
             onChange={(e) => onChange(e.target.value)}
-            onBlur={onBlur}
           />
         ) : (
           <Input
+            aria-label={preset.label}
             value={value}
             placeholder={preset.fallback || ""}
             onChange={(e) => onChange(e.target.value)}
-            onBlur={onBlur}
           />
         )
       )}
@@ -410,22 +359,28 @@ function FieldEditor({
   );
 }
 
+// Keep spaces and partially typed rows while the catalogue serializes trimmed values.
+function useRows<T>(value: string, parse: (text: string, keepEmpty: boolean) => T[], serialize: (rows:T[]) => string, onChange: (text: string) => void) {
+  const [local, setLocal] = useState<{ text: string; rows: T[] }>();
+  const rows = local?.text === value ? local.rows : parse(value, true);
+  function update(rows: T[]) {
+    const text = serialize(rows);
+    setLocal({ text, rows });
+    onChange(text);
+  }
+  return { rows, update };
+}
+
 function ListEditor({
   value,
   onChange,
-  onBlur,
   placeholder,
 }: {
   value: string;
   onChange: (value: string) => void;
-  onBlur: () => void;
   placeholder: string;
 }) {
-  const items = parseLineList(value, true);
-  const rows = items.length === 0 ? [""] : items;
-  function update(next: string[]) {
-    onChange(serializeLineList(next.length ? next : [""]));
-  }
+  const { rows, update } = useRows(value, parseLineList, serializeLineList, onChange);
   return (
     <div className="space-y-2">
       {rows.map((row, i) => (
@@ -438,7 +393,6 @@ function ListEditor({
               next[i] = e.target.value;
               update(next);
             }}
-            onBlur={onBlur}
           />
           <Button
             type="button"
@@ -447,7 +401,6 @@ function ListEditor({
             onClick={() => {
               const next = rows.filter((_, idx) => idx !== i);
               update(next.length ? next : [""]);
-              onBlur();
             }}
             title="Убрать пункт"
           >
@@ -466,17 +419,11 @@ function ListEditor({
 function CardsEditor({
   value,
   onChange,
-  onBlur,
 }: {
   value: string;
   onChange: (value: string) => void;
-  onBlur: () => void;
 }) {
-  const items = parseTitleDescLines(value, true);
-  const rows = items.length === 0 ? [{ title: "", description: "" }] : items;
-  function update(next: { title: string; description: string }[]) {
-    onChange(serializeTitleDescLines(next));
-  }
+  const { rows, update } = useRows(value, parseTitleDescLines, serializeTitleDescLines, onChange);
   return (
     <div className="space-y-3">
       {rows.map((row, i) => (
@@ -490,7 +437,6 @@ function CardsEditor({
               onClick={() => {
                 const next = rows.filter((_, idx) => idx !== i);
                 update(next.length ? next : [{ title: "", description: "" }]);
-                onBlur();
               }}
             >
               <Trash2 className="w-3.5 h-3.5 mr-1" />
@@ -505,7 +451,6 @@ function CardsEditor({
               next[i] = { ...row, title: e.target.value };
               update(next);
             }}
-            onBlur={onBlur}
           />
           <Textarea
             value={row.description}
@@ -513,10 +458,9 @@ function CardsEditor({
             rows={2}
             onChange={(e) => {
               const next = [...rows];
-              next[i] = { ...row, description: e.target.value };
+              next[i] = { ...row, description: e.target.value.replace(/\r?\n/g, " ") };
               update(next);
             }}
-            onBlur={onBlur}
           />
         </div>
       ))}
@@ -537,18 +481,12 @@ function StatsEditor({
   value,
   withDescription,
   onChange,
-  onBlur,
 }: {
   value: string;
   withDescription: boolean;
   onChange: (value: string) => void;
-  onBlur: () => void;
 }) {
-  const items = parseStatLines(value, true);
-  const rows = items.length === 0 ? [{ value: "", label: "", description: "" }] : items;
-  function update(next: { value: string; label: string; description?: string }[]) {
-    onChange(serializeStatLines(next, withDescription));
-  }
+  const { rows, update } = useRows(value, parseStatLines, rows => serializeStatLines(rows, withDescription), onChange);
   return (
     <div className="space-y-3">
       {rows.map((row, i) => (
@@ -562,7 +500,6 @@ function StatsEditor({
               onClick={() => {
                 const next = rows.filter((_, idx) => idx !== i);
                 update(next.length ? next : [{ value: "", label: "", description: "" }]);
-                onBlur();
               }}
             >
               <Trash2 className="w-3.5 h-3.5 mr-1" />
@@ -578,7 +515,6 @@ function StatsEditor({
                 next[i] = { ...row, value: e.target.value };
                 update(next);
               }}
-              onBlur={onBlur}
             />
             <Input
               value={row.label}
@@ -588,7 +524,6 @@ function StatsEditor({
                 next[i] = { ...row, label: e.target.value };
                 update(next);
               }}
-              onBlur={onBlur}
             />
           </div>
           {withDescription && (
@@ -597,10 +532,9 @@ function StatsEditor({
               placeholder="Короткое пояснение"
               onChange={(e) => {
                 const next = [...rows];
-                next[i] = { ...row, description: e.target.value };
+                next[i] = { ...row, description: e.target.value.replace(/\r?\n/g, " ") };
                 update(next);
               }}
-              onBlur={onBlur}
             />
           )}
         </div>
@@ -621,17 +555,11 @@ function StatsEditor({
 function FaqEditor({
   value,
   onChange,
-  onBlur,
 }: {
   value: string;
   onChange: (value: string) => void;
-  onBlur: () => void;
 }) {
-  const items = parseFaqText(value, true);
-  const rows: FaqParsedItem[] = items.length === 0 ? [{ category: "Общие вопросы", question: "", answer: "" }] : items;
-  function update(next: FaqParsedItem[]) {
-    onChange(serializeFaqText(next));
-  }
+  const { rows, update } = useRows(value, parseFaqText, serializeFaqText, onChange);
   return (
     <div className="space-y-3">
       {rows.map((row, i) => (
@@ -645,7 +573,6 @@ function FaqEditor({
                 next[i] = { ...row, category: e.target.value };
                 update(next);
               }}
-              onBlur={onBlur}
             />
             <Button
               type="button"
@@ -654,7 +581,6 @@ function FaqEditor({
               onClick={() => {
                 const next = rows.filter((_, idx) => idx !== i);
                 update(next.length ? next : [{ category: "Общие вопросы", question: "", answer: "" }]);
-                onBlur();
               }}
             >
               <Trash2 className="w-3.5 h-3.5 mr-1" />
@@ -669,7 +595,6 @@ function FaqEditor({
               next[i] = { ...row, question: e.target.value };
               update(next);
             }}
-            onBlur={onBlur}
           />
           <Textarea
             value={row.answer}
@@ -677,10 +602,9 @@ function FaqEditor({
             rows={3}
             onChange={(e) => {
               const next = [...rows];
-              next[i] = { ...row, answer: e.target.value };
+              next[i] = { ...row, answer: e.target.value.replace(/\r?\n/g, " ") };
               update(next);
             }}
-            onBlur={onBlur}
           />
         </div>
       ))}
