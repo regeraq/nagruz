@@ -546,7 +546,7 @@ export default function Home() {
         </button>
       )}
 
-      <section id="hero" className="vk-hero max-w-7xl mx-auto px-4 sm:px-8">
+      <section id="hero" className="vk-hero vk-studio max-w-7xl mx-auto px-4 sm:px-8">
         {catalogFailed ? <div role="alert">Каталог недоступен. <Button variant="outline" onClick={() => reloadCatalog()}>Повторить</Button></div>
         : !currentProduct ? <p role="status">{isLoadingProducts ? "Загрузка каталога…" : "Сейчас нет доступных моделей"}</p>
         : <div className="vk-showcase">
@@ -556,6 +556,10 @@ export default function Home() {
             <p className="mt-4 text-lg text-muted-foreground leading-relaxed" data-testid="text-hero-description">
               {!device.description || /^(Professional|Powerful|Compact) load device$/.test(device.description) ? "Нагрузочное устройство для испытаний генераторов и источников бесперебойного питания" : device.description}
             </p>
+            {availableProducts.length>1 && <div className="vk-models" role="group" aria-label="Выбор модели">
+              {availableProducts.map(product=><button type="button" key={product.id}
+                aria-pressed={product.id===selectedDevice} onClick={()=>setSelectedDevice(product.id)}>{product.name}</button>)}
+            </div>}
             <div className="vk-actions">
               <Button size="lg" className="max-sm:w-full" onClick={scrollToContact} data-testid="button-hero-cta-primary">{t("home_hero_cta")}<ArrowRight className="ml-2 w-4 h-4" /></Button>
               <Button size="lg" className="max-sm:w-full" variant="outline" onClick={() => document.getElementById("specifications")?.scrollIntoView()} data-testid="button-hero-cta-secondary">{t("home_hero_cta_secondary")}</Button>
@@ -1573,7 +1577,7 @@ export default function Home() {
 function ModelView({ photo, name, sku, stages }: {
   photo?: string; name: string; sku: string; stages?: number;
 }) {
-  const [diagram, setDiagram] = useState(false);
+  const [diagram, setDiagram] = useState(true);
   const [broken, setBroken] = useState<string>();
   const available = !!photo && broken !== photo;
   const showPhoto = available && !diagram;
@@ -1581,14 +1585,14 @@ function ModelView({ photo, name, sku, stages }: {
     <figure className="vk-visual">
       {showPhoto
         ? <img src={photo} alt={name} fetchPriority="high" onError={() => setBroken(photo)} />
-        : <LoadStack stages={stages} />}
+        : <LoadStack interactive />}
       <figcaption>
         {available ? (
           <button type="button" className="min-h-11 text-primary underline underline-offset-4"
             onClick={() => setDiagram(!diagram)}>
             {showPhoto ? "Показать 3D-схему" : "Показать фото"}
           </button>
-        ) : <span>{stages ? "Схема ступеней нагрузки" : "Иллюстрация"}</span>}
+        ) : <span title={stages ? "Ступеней регулировки: " + stages : undefined}>Условный вид устройства</span>}
         <span>{sku}</span>
       </figcaption>
     </figure>

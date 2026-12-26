@@ -1130,19 +1130,18 @@ export default function Admin() {
 
   return (
     <div className="vk-admin min-h-screen bg-background">
-      <header className="container mx-auto px-4 pt-24 pb-5 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold">Панель управления</h1>
-          <p className="mt-1 text-sm text-muted-foreground">{isSuperAdmin ? "Главный администратор" : "Администратор"} · {userData?.email}</p>
+      <header className="vk-office-head">
+        <div><div className="vk-caption">VoltKeeper · {isSuperAdmin ? "Главный администратор" : "Администратор"}</div>
+          <h1>Панель управления</h1>
         </div>
-        <div className="flex gap-2">
-          <Button variant="outline" onClick={() => setLocation("/")}>На сайт</Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm text-muted-foreground mr-3 break-all">{userData?.email}</span>
           <Button variant="outline" onClick={() => setLocation("/profile")}>Профиль</Button>
+          <Button variant="ghost" onClick={() => setLocation("/")}>На сайт</Button>
         </div>
       </header>
 
-      {/* Mobile Nav: horizontal scrollable pill tabs (sticky) */}
-      <div className="lg:hidden sticky top-14 z-30 bg-white/95 dark:bg-slate-950/95 backdrop-blur-xl border-b border-border/40 shadow-sm">
+      <div className="vk-office-mobile lg:hidden">
         <div
           ref={mobileNavScrollRef}
           className="flex gap-2 overflow-x-auto px-3 py-2.5 scrollbar-hide"
@@ -1155,6 +1154,7 @@ export default function Admin() {
               <button
                 key={item.id}
                 data-tab-id={item.id}
+                aria-current={isActive ? "page" : undefined}
                 onClick={() => setActiveTab(item.id)}
                 className={`flex-shrink-0 flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-medium transition-all duration-200 ${
                   isActive
@@ -1179,53 +1179,29 @@ export default function Admin() {
         </div>
       </div>
 
-      <div className="container mx-auto px-4 mt-4 relative z-10 pb-12">
-        <div className="max-w-[1600px] mx-auto">
-          <div className="flex flex-col lg:flex-row gap-6">
-            {/* Modern Sidebar Navigation (desktop only) */}
-            <aside className="hidden lg:block w-full lg:w-[248px] flex-shrink-0">
-              <Card className="border-0 shadow-xl bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl sticky top-20 overflow-hidden">
-                <CardHeader className="pb-2">
-                  <CardTitle className="text-sm font-medium text-muted-foreground">
-                    Навигация
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="p-2">
-                  <nav className="space-y-1">
-                    {navItems.map((item) => {
-                      const Icon = item.icon;
-                      const isActive = activeTab === item.id;
-                      return (
-                        <button
-                          key={item.id}
-                          onClick={() => setActiveTab(item.id)}
-                          className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-300 group ${
-                            isActive
-                              ? `bg-primary text-primary-foreground`
-                              : "text-muted-foreground hover:bg-muted/50 hover:text-foreground"
-                          }`}
-                        >
-                          <div className="flex items-center gap-3">
-                            <div className={`p-1.5 rounded-lg ${isActive ? 'bg-white/20' : 'bg-muted/50 group-hover:bg-muted'}`}>
-                              <Icon className="w-4 h-4" />
-                            </div>
-                            <span>{item.label}</span>
-                          </div>
-                          {item.badge !== undefined && item.badge > 0 && (
-                            <Badge 
-                              variant={isActive ? "outline" : "secondary"} 
-                              className={`text-xs ${isActive ? 'bg-white/20 border-white/30 text-white' : ''}`}
-                            >
-                              {item.badge}
-                            </Badge>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </nav>
-                </CardContent>
-                
-              </Card>
+      <div className="vk-office">
+        <div>
+          <div className="flex flex-col lg:flex-row gap-8">
+            <aside className="hidden lg:block">
+              <nav aria-label="Разделы управления">
+                {[
+                  { title:"Работа", keys:["analytics","orders","contacts","products","promocodes"] },
+                  { title:"Участники", keys:["users","admins","notifications"] },
+                  { title:"Витрина", keys:["access","content","site-contacts"] },
+                  { title:"Система", keys:["compliance","privacy","settings","database"] },
+                ].map(group=><div key={group.title}>
+                  <p>{group.title}</p>
+                  {group.keys.map(key=>{
+                    const item=navItems.find(entry=>entry.id===key);
+                    if(!item) return null;
+                    const Icon=item.icon;
+                    return <button key={key} aria-current={activeTab===key ? "page" : undefined} onClick={()=>setActiveTab(key)}>
+                      <Icon size={16}/>{item.label}
+                      {!!item.badge && <span>{item.badge}</span>}
+                    </button>;
+                  })}
+                </div>)}
+              </nav>
             </aside>
 
             {/* Main Content */}
@@ -1238,16 +1214,15 @@ export default function Admin() {
             </div>}
             {activeTab === "analytics" && !statsError && loadingStats && <p role="status">Загрузка аналитики…</p>}
             {activeTab === "analytics" && !statsError && statsData.stats && (
-              <div className="space-y-6">
+              <div className="vk-analytics space-y-6">
                 <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-xl font-semibold">Аналитика</h2>
-                  <Button onClick={() => setShowNotificationDialog(true)}>Уведомление</Button>
+                  <h2>Аналитика</h2>
+                  <Button variant="outline" onClick={() => setShowNotificationDialog(true)}>Создать уведомление</Button>
                 </div>
 
                 {/* Выбор периода аналитики.
                    Пресеты + произвольный диапазон. */}
-                <Card className="border-0 shadow-xl bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl overflow-hidden">
-                  <CardContent className="p-4 sm:p-5 space-y-3">
+                <div className="vk-period">
                     <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
                       <div className="flex items-center gap-2 text-sm text-muted-foreground">
                         <Clock className="w-4 h-4" />
@@ -1261,7 +1236,7 @@ export default function Admin() {
                             <strong className="text-foreground">—</strong>
                           )}
                           {statsPeriod.days ? ` · ${statsPeriod.days} дн.` : ""}
-                          {isFetchingStats && <span className="ml-2 animate-pulse">обновление…</span>}
+                          {isFetchingStats && <span className="ml-2">обновление…</span>}
                         </span>
                       </div>
                       <div className="flex flex-wrap gap-2">
@@ -1289,7 +1264,7 @@ export default function Admin() {
                       </div>
                     </div>
 
-                    {/* Произвольный диапазон. */}
+                    <details><summary>Выбрать даты</summary>
                     <div className="flex flex-col sm:flex-row sm:items-end gap-3">
                       <div className="flex-1 grid grid-cols-2 gap-2">
                         <div>
@@ -1335,11 +1310,11 @@ export default function Admin() {
                         </Button>
                       </div>
                     </div>
-                  </CardContent>
-                </Card>
+                    </details>
+                </div>
 
                 {/* Быстрые показатели за выбранный период. */}
-                <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+                <div className="vk-numbers">
                   {[
                     { label: "Выручка за период", value: `${Number(periodRevenue).toLocaleString("ru-RU")} ₽` },
                     { label: "Оплаченных заказов", value: String(periodOrders) },
@@ -1347,12 +1322,7 @@ export default function Admin() {
                     { label: "Входов", value: String(periodLogins) },
                     { label: "Заявок", value: String(periodContacts) },
                   ].map((m) => (
-                    <Card key={m.label} className="border-0 shadow-md">
-                      <CardContent className="p-4">
-                        <p className="text-xs text-muted-foreground">{m.label}</p>
-                        <p className="text-lg font-bold truncate">{m.value}</p>
-                      </CardContent>
-                    </Card>
+                    <div key={m.label}><span>{m.label}</span><strong>{m.value}</strong></div>
                   ))}
                 </div>
 
