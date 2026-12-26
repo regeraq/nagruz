@@ -55,6 +55,7 @@ function Editor({ initial }: { initial: ContentWorkspace }) {
   const [pending, setPending] = useState(false);
   const [preview, setPreview] = useState(false);
   const [query, setQuery] = useState("");
+  const [matches, setMatches] = useState<Set<string>>(new Set());
   const [pageId, setPageId] = useState("home");
   const byKey = workspace.published;
   const customItems = Object.keys(byKey).filter(key => key !== "home_layout" && !getContentField(key)).map(key => ({ key }));
@@ -66,6 +67,21 @@ function Editor({ initial }: { initial: ContentWorkspace }) {
   const count = Object.keys(drafts).length;
   const layout = readLayout(currentValue("home_layout"));
 
+  // Keep the search result mounted while its matching text is being edited.
+  function search(text: string) {
+    setQuery(text);
+    const term = text.trim().toLowerCase();
+    const keys = new Set<string>();
+    if (term) {
+      for (const group of CONTENT_GROUPS) {
+        for (const item of group.items) {
+          if (fieldMatches(item, term, currentValue(item.key))) keys.add(item.key);
+        }
+      }
+    }
+    setMatches(keys);
+  }
+
   useEffect(() => {
     if (!dirty) return;
     function leave(event: BeforeUnloadEvent) {
@@ -74,7 +90,7 @@ function Editor({ initial }: { initial: ContentWorkspace }) {
     }
     function navigate(event: MouseEvent) {
       const target = event.target as Element;
-      if (target.closest('a, [data-tab-id]:not([data-tab-id="content"]), .vk-office-head button, .vk-header button, [role=menuitem]') &&
+      if (target.closest('a, [data-tab-id]:not([data-tab-id="content"]), .vk-office-head button, .vk-header button:not([data-testid="button-theme-toggle"]), [role=menuitem]') &&
         !confirm("Выйти из редактора без сохранения правок?")) {
         event.preventDefault();
         event.stopPropagation();
@@ -132,24 +148,16 @@ function Editor({ initial }: { initial: ContentWorkspace }) {
         const groups = CONTENT_GROUPS.filter((g) => page.groupIds.includes(g.id))
           .map((g) => ({
             ...g,
-            items: g.items.filter((item) => fieldMatches(item, q, currentValue(item.key))),
+            items: g.items.filter((item) => !q || matches.has(item.key)),
           }))
           .filter((g) => g.items.length > 0);
         return { page, groups };
       })
       .filter((entry) => entry.groups.length > 0);
-  }, [activePage, q, drafts, byKey]);
+  }, [activePage, q, matches]);
 
-  const searchHits = useMemo(() => {
-    if (!q) return 0;
-    let n = 0;
-    for (const g of CONTENT_GROUPS) {
-      for (const item of g.items) {
-        if (fieldMatches(item, q, currentValue(item.key))) n += 1;
-      }
-    }
-    return n;
-  }, [q, drafts, byKey]);
+  const previewPage = visiblePages.find(entry => entry.page.id === pageId)?.page
+    ?? visiblePages[0]?.page ?? activePage;
 
   return (
     <fieldset disabled={pending} className="vk-cms">
@@ -161,7 +169,7 @@ function Editor({ initial }: { initial: ContentWorkspace }) {
         </div>
         <Button type="button" variant="outline" onClick={() => setPreview(true)}>Предпросмотр</Button>
       </div>
-      {preview && <Preview page={pageId} content={{ ...byKey, ...drafts }} close={() => setPreview(false)} />}
+      {preview && <Preview page={previewPage.id} content={{ ...byKey, ...drafts }} close={() => setPreview(false)} />}
 
       <div className="vk-cms-tools">
         <div className="min-w-0 space-y-2">
@@ -175,9 +183,9 @@ function Editor({ initial }: { initial: ContentWorkspace }) {
           <label htmlFor="vk-cms-search" className="text-sm font-medium">Найти текст на всём сайте</label>
           <div className="relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-            <Input id="vk-cms-search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Например, характеристики" className="pl-9 h-11" />
+            <Input id="vk-cms-search" value={query} onChange={e => search(e.target.value)} placeholder="Например, характеристики" className="pl-9 h-11" />
           </div>
-          {q && <div className="flex items-center justify-between gap-2 text-sm"><span role="status">Найдено: {searchHits}</span><Button variant="ghost" size="sm" onClick={() => setQuery("")}>Очистить</Button></div>}
+          {q && <div className="flex items-center justify-between gap-2 text-sm"><span role="status">Найдено: {matches.size}</span><Button variant="ghost" size="sm" onClick={() => setQuery("")}>Очистить</Button></div>}
         </div>
       </div>
 
@@ -219,7 +227,7 @@ function Editor({ initial }: { initial: ContentWorkspace }) {
           )}
 
           {visiblePages.map(({ page, groups }) => (
-            <div key={page.id} className="vk-cms-groups">
+            <div key={page.id} className="vk-cms-groups" onFocusCapture={() => { if (q) setPageId(page.id); }}>
               {q && <h3 className="text-lg font-semibold">{page.label}</h3>}
               {groups.map((group) => {
                 const bySection = new Map<string, ContentField[]>();

@@ -1,7 +1,9 @@
 import nodemailer from "nodemailer";
+import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { contentError, contentUrl, initialLayout, readLayout } from "../shared/content-workspace";
+import { createOrderRequestSchema } from "../shared/schema";
 
 // This check only accepts a fresh, explicitly named local test database.
 const url = new URL(process.env.VOLTKEEPER_TEST_DATABASE_URL ?? "about:blank");
@@ -12,7 +14,7 @@ process.env.EMAIL_PROVIDER = "noop";
 process.env.OWNER_EMAIL = "owner@example.invalid";
 process.env.NODE_ENV = "test";
 const { db, pool } = await import("../server/db");
-const { storage } = await import("../server/storage");
+const { storage, ORDER_RESERVE_MINUTES } = await import("../server/storage");
 const { analyticsPeriod, loadAnalytics } = await import("../server/services/analytics");
 const { buildSmtpMessage } = await import("../server/services/email");
 const { sendNextContactMail } = await import("../server/services/contactMail");
@@ -37,14 +39,32 @@ try {
   const { rows } = await pool.query("SELECT mail_status,mail_attempts FROM contact_submissions");
   assert.deepEqual(rows, [{ mail_status: "disabled", mail_attempts: 1 }]);
   await pool.query("INSERT INTO products(id,name,description,sku,specifications,price,stock) VALUES ('fixture','Тест','','T1','',100,3)");
-  const order = { consent, userId: null, productId: "fixture", quantity: 2, paymentMethod: "Тест", deliveryAddress: "Тестовый адрес" };
-  const created = await storage.createOrder(order);
-  assert.ok(created.ok);
+  const request = {
+    productId: "fixture", quantity: 2, paymentMethod: "Тест",
+    customerEmail: contact.email, customerName: contact.name, customerPhone: contact.phone,
+  };
+  assert.equal(createOrderRequestSchema.parse(request).deliveryAddress, undefined);
+  assert.ok(createOrderRequestSchema.safeParse({ ...request, deliveryAddress: "А".repeat(500) }).success);
+  assert.ok(!createOrderRequestSchema.safeParse({ ...request, deliveryAddress: "А".repeat(501) }).success);
+  const order = {
+    ...createOrderRequestSchema.parse({ ...request, deliveryAddress: "  Тестовый адрес  " }),
+    consent, userId: null,
+  };
+  // Two requests compete for three units. Only one reservation may succeed.
+  const started = Date.now();
+  const attempts = await Promise.all([storage.createOrder(order), storage.createOrder(order)]);
+  const created = attempts.find(result => result.ok);
+  assert.ok(created?.ok);
+  assert.deepEqual(attempts.find(result => !result.ok), { ok: false, code: "OUT_OF_STOCK", available: 1 });
   assert.equal(created.order.finalAmount, "200.00");
   assert.equal(created.order.paymentStatus, "pending");
   assert.equal(created.order.deliveryAddress, "Тестовый адрес");
-  assert.ok(created.order.reservedUntil);
+  const expires = created.order.reservedUntil.getTime();
+  assert.ok(expires >= started + ORDER_RESERVE_MINUTES * 60_000);
+  assert.ok(expires <= Date.now() + ORDER_RESERVE_MINUTES * 60_000);
+  assert.equal(await storage.releaseExpiredOrders(), 0);
   assert.equal(created.product.stock, 1);
+  await storage.updateOrderStatus(created.order.id, "cancelled");
   await storage.updateOrderStatus(created.order.id, "cancelled");
   assert.equal((await storage.getProduct("fixture")).stock, 3);
   // A consent write error must roll back both types of business transaction.
@@ -102,13 +122,39 @@ try {
   assert.equal((await storage.getContactSubmission(linked.id))?.userId, null);
   await storage.deleteContactSubmission(linked.id);
   const { rows: [buyer] } = await pool.query("INSERT INTO users (email) VALUES ('buyer@example.invalid') RETURNING id");
-  const privateOrder = await storage.createOrder({ ...order, quantity: 1, userId: buyer.id, consent: { ...consent, userId: buyer.id }, deliveryAddress: "Личный адрес тестового покупателя" });
-  assert.ok(privateOrder.ok);
+  const purchase = {
+    ...order, quantity: 3, userId: buyer.id, requestId: randomUUID(),
+    consent: { ...consent, userId: buyer.id }, deliveryAddress: "Личный адрес тестового покупателя",
+  };
+  // The original request exhausts all stock. Its retry must still return the same order.
+  const [privateOrder, retry] = await Promise.all([storage.createOrder(purchase), storage.createOrder(purchase)]);
+  assert.ok(privateOrder.ok && retry.ok);
+  assert.equal(privateOrder.order.id, retry.order.id);
+  assert.equal([privateOrder, retry].filter(result => result.replayed).length, 1);
+  const conflict = await storage.createOrder({ ...purchase, quantity: 1 });
+  assert.ok(!conflict.ok && conflict.code === "REQUEST_CONFLICT");
+  assert.equal((await storage.getUserOrders(buyer.id)).length, 1);
+  assert.equal((await pool.query("SELECT count(*)::int n FROM personal_data_consents WHERE user_id = $1", [buyer.id])).rows[0].n, 1);
   assert.equal(privateOrder.order.deliveryAddress, "Личный адрес тестового покупателя");
+  assert.equal((await storage.getUserOrders(buyer.id))[0]?.deliveryAddress, privateOrder.order.deliveryAddress);
+  assert.equal((await storage.getUserOrders(owner.id)).length, 0);
+  const history = await storage.getUserOrdersWithProducts(buyer.id);
+  assert.equal(history.length, 1);
+  assert.equal(history[0].product?.id, "fixture");
+  assert.equal(history[0].order.deliveryAddress, purchase.deliveryAddress);
+  assert.equal((await storage.getUserOrdersWithProducts(owner.id)).length, 0);
+  assert.equal((await storage.getProduct("fixture")).stock, 0);
+  // Keep the existing timestamp's time basis even if PostgreSQL uses a non-UTC timezone.
+  await pool.query("UPDATE orders SET reserved_until = reserved_until - interval '1 day' WHERE id = $1", [privateOrder.order.id]);
+  const releases = await Promise.all([storage.releaseExpiredOrders(), storage.releaseExpiredOrders()]);
+  assert.deepEqual(releases.sort(), [0, 1]);
+  assert.equal((await storage.getProduct("fixture")).stock, 3);
+  assert.equal((await storage.getOrder(privateOrder.order.id)).paymentStatus, "cancelled");
   await storage.deleteUser(buyer.id);
   const anonymized = await storage.getOrder(privateOrder.order.id);
   assert.equal(anonymized.userId, null);
   assert.equal(anonymized.deliveryAddress, null);
+  console.log("OK · адрес, параллельный резерв, повтор запроса, конфликт, истечение и обезличивание");
   const hidden = initialLayout.map(row => ({ ...row, visible: row.id !== "specifications" }));
   assert.equal(readLayout(JSON.stringify(hidden)), initialLayout);
   assert.ok(contentError({ home_layout: JSON.stringify(hidden) }, true));

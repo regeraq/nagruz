@@ -15,10 +15,10 @@ type Consent = Pick<typeof personalDataConsents.$inferInsert, "userId" | "consen
 export const ORDER_RESERVE_MINUTES = 15;
 
 export type CreateOrderResult =
-  | { ok: true; order: any; product: any; discountPercent: number }
+  | { ok: true; replayed?: boolean; order: any; product: any; discountPercent: number }
   | {
       ok: false;
-      code: "PRODUCT_NOT_FOUND" | "PRODUCT_INACTIVE" | "OUT_OF_STOCK" | "PROMO_INVALID" | "PRICE_INVALID";
+      code: "REQUEST_CONFLICT" | "PRODUCT_NOT_FOUND" | "PRODUCT_INACTIVE" | "OUT_OF_STOCK" | "PROMO_INVALID" | "PRICE_INVALID";
       available?: number;
     };
 
@@ -124,6 +124,7 @@ export interface IStorage {
   getOrder(id: string): Promise<any>;
   updateOrderStatus(id: string, status: string, details?: string): Promise<any>;
   createOrder(input: {
+    requestId?: string;
     userId: string | null;
     productId: string;
     quantity: number;
@@ -137,6 +138,7 @@ export interface IStorage {
     reserveMinutes?: number;
   }): Promise<CreateOrderResult>;
   releaseExpiredOrders(): Promise<number>;
+  getUserOrdersWithProducts(userId: string): Promise<any[]>;
   getUserOrders(userId: string): Promise<any[]>;
   getAllOrders(): Promise<any[]>;
   deleteAllOrders(): Promise<number>;
@@ -568,6 +570,7 @@ export class DrizzleStorage implements IStorage {
    * тот же последний экземпляр.
    */
   async createOrder(input: {
+    requestId?: string;
     userId: string | null;
     productId: string;
     quantity: number;
@@ -583,6 +586,24 @@ export class DrizzleStorage implements IStorage {
     const quantity = Math.max(1, Math.trunc(input.quantity));
 
     return await db.transaction(async (tx) => {
+      // Serialize retries before checking remaining stock, including a sold-out last unit.
+      if (input.requestId && input.userId) {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${input.userId + ":" + input.requestId}, 0))`);
+        const [existing] = await tx.select().from(orders).where(and(
+          eq(orders.userId, input.userId), eq(orders.requestId, input.requestId)
+        ));
+        if (existing) {
+          const same = existing.productId === input.productId && existing.quantity === quantity
+            && existing.paymentMethod === input.paymentMethod
+            && existing.promoCode === (input.promoCode?.trim().toUpperCase() || null)
+            && existing.customerName === (input.customerName || null)
+            && existing.customerPhone === (input.customerPhone || null)
+            && existing.customerEmail === (input.customerEmail || null)
+            && existing.deliveryAddress === (input.deliveryAddress || null);
+          if (!same) return { ok:false as const, code:"REQUEST_CONFLICT" as const };
+          return { ok:true as const, replayed:true, order:existing, product:null, discountPercent:0 };
+        }
+      }
       const [product] = await tx
         .select()
         .from(products)
@@ -624,6 +645,7 @@ export class DrizzleStorage implements IStorage {
         .insert(orders)
         .values({
           id: generateOrderId(),
+          requestId: input.requestId,
           userId: input.userId,
           productId: product.id,
           quantity,
@@ -697,6 +719,13 @@ export class DrizzleStorage implements IStorage {
 
       return expired.length;
     });
+  }
+
+  async getUserOrdersWithProducts(userId: string) {
+    return db.select({ order: orders, product: products }).from(orders)
+      .leftJoin(products, eq(orders.productId, products.id))
+      .where(eq(orders.userId, userId))
+      .orderBy(desc(orders.createdAt));
   }
 
   async getUserOrders(userId: string) {

@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Plus, Minus, CreditCard, QrCode, CheckCircle2, AlertCircle, Loader2, Package, Info, User, Heart, ArrowRight, ArrowLeft, Check, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -51,6 +51,13 @@ export function PaymentModal({ isOpen, onClose, product, initialQuantity = 1 }: 
   const [isAuthError, setIsAuthError] = useState(false);
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const requestId = useRef<string>();
+  const opener = useRef<HTMLElement | null>(null);
+  const stepBody = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (isOpen) stepBody.current?.focus({preventScroll:true});
+  }, [isOpen, currentStep, paymentStatus]);
 
   // Fetch user data
   const { data: user } = useCurrentUser();
@@ -80,6 +87,7 @@ export function PaymentModal({ isOpen, onClose, product, initialQuantity = 1 }: 
 
   useEffect(() => {
     if (isOpen) {
+      requestId.current = undefined;
       setQuantity(Math.max(1, Math.min(initialQuantity, product?.stock ?? 1, 99)));
       setDeliveryAddress("");
       setPaymentMethod("card");
@@ -96,7 +104,7 @@ export function PaymentModal({ isOpen, onClose, product, initialQuantity = 1 }: 
       if (isLoggedIn && user) {
         setCustomerName(`${user.firstName || ""} ${user.lastName || ""}`.trim());
         setCustomerEmail(user.email || "");
-        setCustomerPhone(user.phone || "");
+        setCustomerPhone((user.phone || "").replace(/\D/g, ""));
       } else {
         setCustomerName("");
         setCustomerEmail("");
@@ -186,7 +194,7 @@ export function PaymentModal({ isOpen, onClose, product, initialQuantity = 1 }: 
     },
     onError: (error: any) => {
       setPaymentStatus("error");
-      let errorMessage = error.message || "Попробуйте позже";
+      let errorMessage = error instanceof TypeError ? "Ответ сервера не получен. Повторите подтверждение в этом окне или проверьте заказы в профиле." : error.message || "Попробуйте позже";
       
       if (errorMessage.includes(": {")) {
         try {
@@ -216,8 +224,9 @@ export function PaymentModal({ isOpen, onClose, product, initialQuantity = 1 }: 
   if (!product || !isOpen) return null;
 
   const price = parseFloat(product.price);
-  const totalAmount = price * quantity;
-  const discountAmount = validatedPromoCode ? (totalAmount * validatedPromoCode.discountPercent) / 100 : 0;
+  const cents = (amount: number) => Math.round((amount + Number.EPSILON) * 100) / 100;
+  const totalAmount = cents(price * quantity);
+  const discountAmount = validatedPromoCode ? cents((totalAmount * validatedPromoCode.discountPercent) / 100) : 0;
   const finalAmount = totalAmount - discountAmount;
 
 
@@ -246,7 +255,7 @@ export function PaymentModal({ isOpen, onClose, product, initialQuantity = 1 }: 
         const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
         return customerName.trim().length >= 2 && 
                emailRegex.test(customerEmail.trim()) && 
-               customerPhone.replace(/\D/g, "").length >= 10;
+               /^\d{10,11}$/.test(customerPhone);
       case "payment":
         return consentPersonalData && consentDataProcessing && consentPublicOffer;
       default:
@@ -273,7 +282,9 @@ export function PaymentModal({ isOpen, onClose, product, initialQuantity = 1 }: 
 
     setPaymentStatus("processing");
 
+    requestId.current ??= crypto.randomUUID();
     const orderData = {
+      requestId: requestId.current,
       productId: product.id,
       quantity,
       totalAmount: totalAmount.toString(),
@@ -301,7 +312,14 @@ export function PaymentModal({ isOpen, onClose, product, initialQuantity = 1 }: 
   const nextLabels = ["К контактам", "К оплате", "Проверить заказ"];
   return (
     <Dialog open={isOpen} onOpenChange={open => { if (!open) close(); }}>
-      <DialogContent className="vk-checkout" data-processing={processing} onEscapeKeyDown={event => { if (processing) event.preventDefault(); }}
+      <DialogContent className="vk-checkout"
+        onOpenAutoFocus={() => { opener.current = document.activeElement as HTMLElement | null; }}
+        onCloseAutoFocus={event => {
+          if (opener.current?.isConnected) {
+            event.preventDefault();
+            opener.current.focus({preventScroll:true});
+          }
+        }} data-processing={processing} onEscapeKeyDown={event => { if (processing) event.preventDefault(); }}
         onPointerDownOutside={event => { if (processing) event.preventDefault(); }}>
         <header className="vk-checkout-head">
           <div className="vk-caption">VoltKeeper · Заказ</div>
@@ -317,7 +335,7 @@ export function PaymentModal({ isOpen, onClose, product, initialQuantity = 1 }: 
           </ol>
         </header>
 
-        <div className="vk-checkout-body" key={currentStep} data-testid="checkout-body">
+        <div className="vk-checkout-body" tabIndex={-1} ref={stepBody} key={currentStep + paymentStatus} data-testid="checkout-body">
           {currentStep === "product" && <div className="vk-checkout-section">
             <h3>Оборудование</h3>
             <div className="vk-checkout-product">
@@ -334,8 +352,9 @@ export function PaymentModal({ isOpen, onClose, product, initialQuantity = 1 }: 
                 <Label htmlFor="checkout-quantity">Количество, шт.</Label>
                 <div className="flex items-center gap-2">
                   <Button variant="outline" size="icon" aria-label="Уменьшить количество" onClick={() => handleQuantityChange(-1)} disabled={quantity <= 1}><Minus /></Button>
-                  <Input id="checkout-quantity" type="number" inputMode="numeric" min={1} max={maxQuantity} value={quantity}
-                    onChange={event => setQuantity(Math.max(1, Math.min(maxQuantity, Number.parseInt(event.target.value) || 1)))} className="w-16 text-center tabular-nums" />
+                  <Input id="checkout-quantity" type="number" inputMode="numeric" min={1} max={maxQuantity} value={quantity || ""}
+                    onBlur={() => { if (!quantity && maxQuantity) setQuantity(1); }}
+                    onChange={event => setQuantity(Math.min(maxQuantity, Math.max(0, Math.trunc(event.target.valueAsNumber || 0))))} className="w-16 text-center tabular-nums" />
                   <Button variant="outline" size="icon" aria-label="Увеличить количество" onClick={() => handleQuantityChange(1)} disabled={quantity >= maxQuantity}><Plus /></Button>
                 </div>
               </div>
@@ -344,7 +363,7 @@ export function PaymentModal({ isOpen, onClose, product, initialQuantity = 1 }: 
             <div className="space-y-2">
               <Label htmlFor="checkout-promo">Промокод</Label>
               <div className="vk-checkout-promo">
-                <Input id="checkout-promo" value={promoCodeInput} placeholder="Введите код" disabled={validatePromoCodeMutation.isPending}
+                <Input id="checkout-promo" maxLength={64} value={promoCodeInput} placeholder="Введите код" disabled={validatePromoCodeMutation.isPending}
                   onChange={event => {setPromoCodeInput(event.target.value.toUpperCase()); setValidatedPromoCode(null); setDiscount(0);}} />
                 <Button variant="outline" disabled={!promoCodeInput.trim() || validatePromoCodeMutation.isPending}
                   onClick={() => validatePromoCodeMutation.mutate(promoCodeInput.trim().toUpperCase())}>
@@ -361,12 +380,12 @@ export function PaymentModal({ isOpen, onClose, product, initialQuantity = 1 }: 
             <h3>Контактные данные</h3>
             <p className="text-sm text-muted-foreground">{isLoggedIn ? "Проверьте данные из профиля. При необходимости измените их." : "Укажите данные для связи с вами."}</p>
             <div className="vk-checkout-fields">
-              <div className="space-y-2"><Label htmlFor="checkout-name">Имя *</Label><Input id="checkout-name" autoComplete="name" value={customerName} onChange={e => setCustomerName(e.target.value)} placeholder="Иван Иванов" /></div>
-              <div className="space-y-2"><Label htmlFor="checkout-email">Электронная почта *</Label><Input id="checkout-email" autoComplete="email" type="email" value={customerEmail} onChange={e => setCustomerEmail(e.target.value)} placeholder="example@mail.ru" /></div>
+              <div className="space-y-2"><Label htmlFor="checkout-name">Имя *</Label><Input id="checkout-name" maxLength={200} autoComplete="name" value={customerName} onChange={e => setCustomerName(e.target.value)} placeholder="Иван Иванов" /></div>
+              <div className="space-y-2"><Label htmlFor="checkout-email">Электронная почта *</Label><Input id="checkout-email" maxLength={254} autoComplete="email" type="email" value={customerEmail} onChange={e => setCustomerEmail(e.target.value)} placeholder="example@mail.ru" /></div>
               <div className="space-y-2"><Label htmlFor="checkout-phone">Телефон *</Label><Input id="checkout-phone" autoComplete="tel" type="tel" inputMode="tel" value={customerPhone} onChange={e => setCustomerPhone(e.target.value.replace(/\D/g,"").slice(0,11))} placeholder="79001234567" maxLength={11} /></div>
               <div className="space-y-2"><Label htmlFor="checkout-address">Адрес доставки</Label><Input id="checkout-address" maxLength={500} autoComplete="street-address" value={deliveryAddress} onChange={e => setDeliveryAddress(e.target.value)} placeholder="Город, улица, дом" /><p className="text-xs text-muted-foreground">Оставьте пустым для самовывоза.</p></div>
             </div>
-            <p className="vk-checkout-note"><Info size={18} /> Менеджер свяжется с вами для уточнения заказа и доставки.</p>
+            <p className="vk-checkout-note"><Info size={18} /> Укажите телефон из 10 или 11 цифр. Менеджер уточнит детали доставки.</p>
           </div>}
 
           {currentStep === "payment" && <div className="vk-checkout-section">

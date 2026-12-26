@@ -1042,6 +1042,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Суммы, скидка, статус оплаты и резерв считаются внутри транзакции по
       // данным БД — из запроса берутся только товар, количество и контакты.
       const result = await storage.createOrder({
+        requestId: validatedData.requestId,
         userId,
         consent: { userId, consentText: PERSONAL_DATA_CONSENT_TEXT, ipAddress: getClientIp(req),
           userAgent: req.headers["user-agent"] },
@@ -1057,13 +1058,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       if (!result.ok) {
         const messages: Record<string, string> = {
+          REQUEST_CONFLICT: "Этот заказ уже оформлен с другими данными. Проверьте раздел заказов в профиле.",
           PRODUCT_NOT_FOUND: "Товар не найден",
           PRODUCT_INACTIVE: "Товар недоступен для заказа",
           OUT_OF_STOCK: `Недостаточно товара на складе. Доступно: ${result.available ?? 0} шт.`,
           PROMO_INVALID: "Промокод недействителен или истёк",
           PRICE_INVALID: "Некорректная цена товара, обратитесь к менеджеру",
         };
-        res.status(result.code === "PRODUCT_NOT_FOUND" ? 404 : 400).json({
+        res.status(result.code === "REQUEST_CONFLICT" ? 409 : result.code === "PRODUCT_NOT_FOUND" ? 404 : 400).json({
           success: false,
           code: result.code,
           message: messages[result.code],
@@ -1072,6 +1074,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const order = result.order;
+      if (result.replayed) {
+        res.json({success:true, order});
+        return;
+      }
       // `product` — карточка товара уже с обновлённым остатком: письма
       // владельцу и проверка «товар закончился» смотрят на неё.
       const product = result.product;
@@ -1236,21 +1242,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Get user orders (must be BEFORE /api/orders/:id)
   app.get("/api/orders/user", requireAuth, async (req, res) => {
     try {
-      const payload = { userId: req.user!.id, email: req.user!.email, role: req.user!.role };
-
-      const orders = await storage.getUserOrders(payload.userId);
-      const ordersWithProducts = await Promise.all(
-        orders.map(async (o: any) => {
-          const product = await storage.getProduct(o.productId);
-          return {
-            ...o,
-            product,
-            productName: product?.name || "Товар удалён",
-            productPrice: o.totalAmount && o.quantity ? (parseFloat(o.totalAmount) / o.quantity).toFixed(2) : product?.price || "0",
-          };
-        })
-      );
-
+      const rows = await storage.getUserOrdersWithProducts(req.user!.id);
+      const ordersWithProducts = rows.map(({order, product}) => ({
+        ...order,
+        product,
+        productName: product?.name || "Товар удалён",
+        productPrice: order.totalAmount && order.quantity
+          ? (Number(order.totalAmount) / order.quantity).toFixed(2) : product?.price || "0",
+      }));
       res.json(ordersWithProducts);
     } catch (error) {
       console.error("Get user orders error:", error);
