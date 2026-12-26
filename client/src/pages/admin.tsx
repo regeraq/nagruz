@@ -22,14 +22,14 @@ import {
   Save, X, Search, Shield, Tag, Mail, UserPlus, Image, Bell, Upload, Database, Download,
   FileText as FileTextIcon, Phone, Cookie, CheckCircle, TrendingUp, Activity,
   Crown, Eye, Clock, AlertTriangle,
-  DollarSign, ShoppingCart, Lock
+  ShoppingCart, Lock
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { format } from "date-fns";
 import { ru } from "date-fns/locale/ru";
 import { apiRequest } from "@/lib/queryClient";
-import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
-import { AreaChart, Area, XAxis, YAxis, CartesianGrid, BarChart, Bar } from "recharts";
+import { lazy, Suspense } from "react";
+import type { ActivityDay } from "@/components/admin/analytics-charts";
 import { SpecGroupsEditor } from "@/components/admin/spec-groups-editor";
 import { UserDetailDialog } from "@/components/admin/user-detail-dialog";
 import { ContentManager } from "@/components/admin/content-manager";
@@ -386,10 +386,7 @@ export default function Admin() {
   const promoCodes = promoCodesData?.promoCodes || [];
   const stats = statsData?.stats || {};
   const statsPeriod = (statsData?.period as { from?: string; to?: string; days?: number } | undefined) || {};
-  const userActivityByDay = stats.userActivityByDay || [];
-  const activityByDay = (stats.activityByDay as Array<{
-    date: string; registrations: number; logins: number; orders: number; revenue: number; contacts: number;
-  }> | undefined) || [];
+  const activityByDay: ActivityDay[] = stats.activityByDay ?? [];
   const totalRevenue = stats.totalRevenue || 0;
   const periodRevenue = Number(stats.periodRevenue || 0);
   const periodOrders = Number(stats.periodOrders || 0);
@@ -1367,278 +1364,7 @@ export default function Admin() {
                   <span>Активные товары · {stats.activeProducts}</span>
                 </div>
 
-                {/* User Activity Chart - Clean Modern Design */}
-                {userActivityByDay && userActivityByDay.length > 0 && (() => {
-                  const totalRegistrations = userActivityByDay.reduce((sum: number, day: any) => sum + (day.registrations || 0), 0);
-                  const totalLogins = userActivityByDay.reduce((sum: number, day: any) => sum + (day.logins || 0), 0);
-                  const todayReg = userActivityByDay[userActivityByDay.length - 1]?.registrations || 0;
-                  const todayLogins = userActivityByDay[userActivityByDay.length - 1]?.logins || 0;
-                  const avgReg = Math.round(totalRegistrations / userActivityByDay.length);
-                  const avgLogins = Math.round(totalLogins / userActivityByDay.length);
-
-                  return (
-                    <Card className="border-0 shadow-xl bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl overflow-hidden">
-                      <div className="h-1 bg-gradient-to-r from-blue-500 via-indigo-500 to-emerald-500" />
-
-                      {/* Header */}
-                      <div className="px-4 sm:px-6 pt-5 pb-4 border-b border-border/40">
-                        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
-                          <div className="flex items-center gap-3 min-w-0">
-                            <div className="p-2.5 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 shadow-md flex-shrink-0">
-                              <BarChart3 className="w-5 h-5 text-white" />
-                            </div>
-                            <div className="min-w-0">
-                              <h2 className="text-lg sm:text-xl font-bold tracking-tight truncate">
-                                Активность пользователей
-                              </h2>
-                              <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
-                                Динамика за выбранный период
-                              </p>
-                            </div>
-                          </div>
-
-                          {/* Legend (totals) */}
-                          <div className="flex flex-wrap gap-2 sm:gap-3 sm:flex-shrink-0">
-                            <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/30 border border-blue-100 dark:border-blue-900/40">
-                              <span className="w-2 h-2 rounded-full bg-blue-500 flex-shrink-0" />
-                              <span className="text-xs text-muted-foreground">Регистрации</span>
-                              <span className="text-sm font-bold text-blue-600 dark:text-blue-400 tabular-nums">
-                                {totalRegistrations}
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-100 dark:border-emerald-900/40">
-                              <span className="w-2 h-2 rounded-full bg-emerald-500 flex-shrink-0" />
-                              <span className="text-xs text-muted-foreground">Входы</span>
-                              <span className="text-sm font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
-                                {totalLogins}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Chart */}
-                      <div className="px-2 sm:px-4 py-4 sm:py-6">
-                        <ChartContainer
-                          config={{
-                            registrations: { label: "Регистрации", color: "#3B82F6" },
-                            logins: { label: "Входы", color: "#10B981" },
-                          }}
-                          className="h-[260px] sm:h-[320px] w-full"
-                        >
-                          <AreaChart
-                            data={userActivityByDay}
-                            margin={{ top: 12, right: 12, left: 0, bottom: 0 }}
-                          >
-                            <defs>
-                              <linearGradient id="gradientRegistrations" x1="0" y1="0" x2="0" y2="1">
-                                <stop offset="0%" stopColor="#3B82F6" stopOpacity={0.3} />
-                                <stop offset="100%" stopColor="#3B82F6" stopOpacity={0} />
-                              </linearGradient>
-                              <linearGradient id="gradientLogins" x1="0" y1="0" x2="0" y2="1">
-                                <stop offset="0%" stopColor="#10B981" stopOpacity={0.3} />
-                                <stop offset="100%" stopColor="#10B981" stopOpacity={0} />
-                              </linearGradient>
-                            </defs>
-                            <CartesianGrid
-                              strokeDasharray="3 3"
-                              vertical={false}
-                              stroke="hsl(var(--border))"
-                              strokeOpacity={0.5}
-                            />
-                            <XAxis
-                              dataKey="date"
-                              tickLine={false}
-                              axisLine={false}
-                              tickMargin={10}
-                              tickFormatter={(value) => format(new Date(value), "dd.MM", { locale: ru })}
-                              style={{ fontSize: 11, fill: "hsl(var(--muted-foreground))" }}
-                              interval="preserveStartEnd"
-                              minTickGap={24}
-                            />
-                            <YAxis
-                              tickLine={false}
-                              axisLine={false}
-                              tickMargin={8}
-                              style={{ fontSize: 11, fill: "hsl(var(--muted-foreground))" }}
-                              width={36}
-                              allowDecimals={false}
-                            />
-                            <ChartTooltip
-                              cursor={{ stroke: "hsl(var(--border))", strokeWidth: 1, strokeDasharray: "3 3" }}
-                              content={
-                                <ChartTooltipContent
-                                  labelFormatter={(value) => format(new Date(value), "dd MMMM yyyy", { locale: ru })}
-                                />
-                              }
-                            />
-                            <Area
-                              dataKey="registrations"
-                              type="monotone"
-                              fill="url(#gradientRegistrations)"
-                              stroke="#3B82F6"
-                              strokeWidth={2}
-                              dot={false}
-                              activeDot={{ r: 5, strokeWidth: 2, fill: "#3B82F6", stroke: "#fff" }}
-                              animationDuration={800}
-                            />
-                            <Area
-                              dataKey="logins"
-                              type="monotone"
-                              fill="url(#gradientLogins)"
-                              stroke="#10B981"
-                              strokeWidth={2}
-                              dot={false}
-                              activeDot={{ r: 5, strokeWidth: 2, fill: "#10B981", stroke: "#fff" }}
-                              animationDuration={800}
-                              animationBegin={150}
-                            />
-                          </AreaChart>
-                        </ChartContainer>
-                      </div>
-
-                      {/* Bottom Stats */}
-                      <div className="px-4 sm:px-6 pb-5 pt-2 border-t border-border/40">
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4">
-                          <div className="p-3 rounded-xl bg-blue-50/60 dark:bg-blue-950/20 border border-blue-100/70 dark:border-blue-900/30">
-                            <p className="text-[10px] sm:text-xs font-medium text-muted-foreground uppercase tracking-wider mb-1">Последний день периода</p>
-                            <p className="text-xl sm:text-2xl font-bold tabular-nums">{todayReg}</p>
-                            <p className="text-[11px] text-blue-600 dark:text-blue-400 mt-0.5">регистраций</p>
-                          </div>
-                          <div className="p-3 rounded-xl bg-emerald-50/60 dark:bg-emerald-950/20 border border-emerald-100/70 dark:border-emerald-900/30">
-                            <p className="text-[10px] sm:text-xs font-medium text-muted-foreground uppercase tracking-wider mb-1">Последний день периода</p>
-                            <p className="text-xl sm:text-2xl font-bold tabular-nums">{todayLogins}</p>
-                            <p className="text-[11px] text-emerald-600 dark:text-emerald-400 mt-0.5">входов</p>
-                          </div>
-                          <div className="p-3 rounded-xl bg-muted/50 border border-border/60">
-                            <p className="text-[10px] sm:text-xs font-medium text-muted-foreground uppercase tracking-wider mb-1">В среднем</p>
-                            <p className="text-xl sm:text-2xl font-bold tabular-nums">{avgReg}</p>
-                            <p className="text-[11px] text-muted-foreground mt-0.5">регистраций/день</p>
-                          </div>
-                          <div className="p-3 rounded-xl bg-muted/50 border border-border/60">
-                            <p className="text-[10px] sm:text-xs font-medium text-muted-foreground uppercase tracking-wider mb-1">В среднем</p>
-                            <p className="text-xl sm:text-2xl font-bold tabular-nums">{avgLogins}</p>
-                            <p className="text-[11px] text-muted-foreground mt-0.5">входов/день</p>
-                          </div>
-                        </div>
-                      </div>
-                    </Card>
-                  );
-                })()}
-
-            {/* Выручка и заказы по дням (period-based) */}
-            {activityByDay.length > 0 && (
-              <div className="grid lg:grid-cols-2 gap-4">
-                <Card className="border-0 shadow-xl overflow-hidden bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl">
-                  <CardHeader className="pb-3 px-4 sm:px-6 pt-4 sm:pt-5">
-                    <div className="flex items-center gap-3">
-                      <div className="p-2 rounded-lg bg-gradient-to-br from-emerald-500 to-teal-600 shadow-md flex-shrink-0">
-                        <DollarSign className="w-5 h-5 text-white" />
-                      </div>
-                      <div className="min-w-0">
-                        <CardTitle className="text-sm sm:text-base truncate">Выручка по дням</CardTitle>
-                        <CardDescription className="text-xs">Сумма оплаченных заказов</CardDescription>
-                      </div>
-                    </div>
-                  </CardHeader>
-                  <CardContent className="px-2 sm:px-4 pb-4">
-                    <ChartContainer
-                      config={{
-                        revenue: { label: "Выручка, ₽", color: "#10B981" },
-                      }}
-                      className="h-[220px] sm:h-[260px] w-full"
-                    >
-                      <AreaChart data={activityByDay} margin={{ top: 10, right: 10, left: 0, bottom: 10 }}>
-                        <defs>
-                          <linearGradient id="gradientRevenue" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="0%" stopColor="#10B981" stopOpacity={0.45} />
-                            <stop offset="100%" stopColor="#10B981" stopOpacity={0} />
-                          </linearGradient>
-                        </defs>
-                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(148,163,184,0.15)" />
-                        <XAxis
-                          dataKey="date"
-                          tickLine={false}
-                          axisLine={false}
-                          tickFormatter={(v) => format(new Date(v), "dd.MM", { locale: ru })}
-                          style={{ fontSize: 11 }}
-                          interval="preserveStartEnd"
-                        />
-                        <YAxis
-                          tickLine={false}
-                          axisLine={false}
-                          style={{ fontSize: 11 }}
-                          tickFormatter={(v) => (v >= 1000 ? `${Math.round(v / 1000)}k` : String(v))}
-                          width={42}
-                        />
-                        <ChartTooltip
-                          content={
-                            <ChartTooltipContent
-                              labelFormatter={(v) => format(new Date(v), "dd MMM yyyy", { locale: ru })}
-                              formatter={(value) => [`${Number(value).toLocaleString("ru-RU")} ₽`, "Выручка"]}
-                            />
-                          }
-                        />
-                        <Area
-                          dataKey="revenue"
-                          type="monotone"
-                          stroke="#10B981"
-                          strokeWidth={2.5}
-                          fill="url(#gradientRevenue)"
-                          dot={false}
-                          activeDot={{ r: 5 }}
-                        />
-                      </AreaChart>
-                    </ChartContainer>
-                  </CardContent>
-                </Card>
-
-                <Card className="border-0 shadow-xl overflow-hidden bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl">
-                  <CardHeader className="pb-3 px-4 sm:px-6 pt-4 sm:pt-5">
-                    <div className="flex items-center gap-3">
-                      <div className="p-2 rounded-lg bg-gradient-to-br from-amber-500 to-orange-600 shadow-md flex-shrink-0">
-                        <ShoppingCart className="w-5 h-5 text-white" />
-                      </div>
-                      <div className="min-w-0">
-                        <CardTitle className="text-sm sm:text-base truncate">Заказы и заявки по дням</CardTitle>
-                        <CardDescription className="text-xs truncate">Количество заказов и обращений</CardDescription>
-                      </div>
-                    </div>
-                  </CardHeader>
-                  <CardContent className="px-2 sm:px-4 pb-4">
-                    <ChartContainer
-                      config={{
-                        orders: { label: "Заказы", color: "#F59E0B" },
-                        contacts: { label: "Заявки", color: "#8B5CF6" },
-                      }}
-                      className="h-[220px] sm:h-[260px] w-full"
-                    >
-                      <BarChart data={activityByDay} margin={{ top: 10, right: 10, left: 0, bottom: 10 }}>
-                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(148,163,184,0.15)" />
-                        <XAxis
-                          dataKey="date"
-                          tickLine={false}
-                          axisLine={false}
-                          tickFormatter={(v) => format(new Date(v), "dd.MM", { locale: ru })}
-                          style={{ fontSize: 11 }}
-                          interval="preserveStartEnd"
-                        />
-                        <YAxis tickLine={false} axisLine={false} style={{ fontSize: 11 }} width={30} allowDecimals={false} />
-                        <ChartTooltip
-                          content={
-                            <ChartTooltipContent
-                              labelFormatter={(v) => format(new Date(v), "dd MMM yyyy", { locale: ru })}
-                            />
-                          }
-                        />
-                        <Bar dataKey="orders" fill="#F59E0B" radius={[4, 4, 0, 0]} />
-                        <Bar dataKey="contacts" fill="#8B5CF6" radius={[4, 4, 0, 0]} />
-                      </BarChart>
-                    </ChartContainer>
-                  </CardContent>
-                </Card>
-              </div>
-            )}
+                {activityByDay.length > 0 && <DeferredCharts days={activityByDay} />}
 
             {/* Топ товаров по выручке. */}
             {topProducts.length > 0 && (
@@ -4820,3 +4546,29 @@ export default function Admin() {
   );
 }
 
+const AnalyticsCharts = lazy(() => import("@/components/admin/analytics-charts"));
+
+function DeferredCharts({ days }: { days: ActivityDay[] }) {
+  const section = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    if (!section.current || !("IntersectionObserver" in window)) {
+      setVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) {
+        setVisible(true);
+        observer.disconnect();
+      }
+    }, { rootMargin: "160px" });
+    observer.observe(section.current);
+    return () => observer.disconnect();
+  }, []);
+  const placeholder = <div role="status" className="min-h-[700px] text-sm text-muted-foreground">Загрузка графиков…</div>;
+  return (
+    <div ref={section}>
+      {visible ? <Suspense fallback={placeholder}><AnalyticsCharts days={days} /></Suspense> : placeholder}
+    </div>
+  );
+}

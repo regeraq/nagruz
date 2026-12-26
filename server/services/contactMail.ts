@@ -27,7 +27,7 @@ export async function sendNextContactMail(send = transport) {
         ["Телефон", job.phone], ["Почта", job.email], ["Запрос", job.message],
       ].map(([label, value]) => `<p><b>${label}</b> ${escapeHtml(value || "—").replace(/\n/g, "<br>")}</p>`).join("");
       const attachments = await Promise.all(files.map(async file => ({
-        filename: file.fileName, content: (await fileService.getFileContent(file)).split(",").pop()!,
+        filename: file.fileName, contentType: file.mimeType, content: (await fileService.getFileContent(file)).split(",").pop()!,
       })));
       const result = await send({
         to, reply_to: job.email, subject: `VoltKeeper · заявка №${job.id}`, html, attachments,

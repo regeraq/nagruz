@@ -52,6 +52,14 @@ jobs:
           bash scripts/test-restore.sh
           npm run test:workflows
 
+      - name: Restore a backup in the disposable PostgreSQL service
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker cp scripts/backup.sh "$PG_CONTAINER:/tmp/backup.sh"
+          docker cp scripts/restore.sh "$PG_CONTAINER:/tmp/restore.sh"
+          docker exec -i "$PG_CONTAINER" bash < scripts/test-backup-pair.sh
+
       - name: Build
         run: npm run build
 

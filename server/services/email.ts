@@ -151,6 +151,20 @@ function getYandexTransport(): Transporter | null {
   return cachedYandexTransport;
 }
 
+export function buildSmtpMessage(input: SendEmailWithAttachmentInput) {
+  return {
+    from: input.from || DEFAULT_FROM,
+    to: Array.isArray(input.to) ? input.to : [input.to],
+    subject: input.subject,
+    html: input.html,
+    text: input.text,
+    replyTo: input.reply_to,
+    attachments: (input.attachments ?? []).map((file) => ({
+      ...file, encoding: "base64" as const,
+    })),
+  };
+}
+
 async function sendViaYandex(
   input: SendEmailWithAttachmentInput,
 ): Promise<EmailResult> {
@@ -165,34 +179,10 @@ async function sendViaYandex(
     };
   }
 
-  const recipients = Array.isArray(input.to) ? input.to : [input.to];
-  const from = input.from || DEFAULT_FROM;
-
-  const attachments = (input.attachments || []).map((a) => ({
-    filename: a.filename,
-    content: a.content,
-    encoding: "base64" as const,
-    contentType: a.contentType,
-  }));
-
+  const message = buildSmtpMessage(input);
+  const recipients = message.to;
   try {
-    console.log("[email:yandex] sending", {
-      to: maskEmail(recipients),
-      subject: input.subject,
-      from,
-      attachments: attachments.length,
-    });
-
-    const info = await transport.sendMail({
-      from,
-      to: recipients,
-      subject: input.subject,
-      html: input.html,
-      text: input.text,
-      replyTo: input.reply_to,
-      attachments: attachments.length ? attachments : undefined,
-    });
-
+    const info = await transport.sendMail(message);
     console.log("[email:yandex] sent", { messageId: info.messageId, to: maskEmail(recipients) });
     return {
       success: true,

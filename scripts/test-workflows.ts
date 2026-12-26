@@ -1,3 +1,4 @@
+import nodemailer from "nodemailer";
 import assert from "node:assert/strict";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 
@@ -7,11 +8,12 @@ assert.equal(url.hostname, "127.0.0.1");
 assert.match(url.pathname, /^\/voltkeeper_test_[a-z0-9_]+$/);
 process.env.DATABASE_URL = url.href;
 process.env.EMAIL_PROVIDER = "noop";
-process.env.OWNER_EMAIL = "test@example.invalid";
+process.env.OWNER_EMAIL = "owner@example.invalid";
 process.env.NODE_ENV = "test";
 const { db, pool } = await import("../server/db");
 const { storage } = await import("../server/storage");
 const { analyticsPeriod, loadAnalytics } = await import("../server/services/analytics");
+const { buildSmtpMessage } = await import("../server/services/email");
 const { sendNextContactMail } = await import("../server/services/contactMail");
 
 try {
@@ -58,7 +60,25 @@ try {
   assert.equal((await pool.query("SELECT mail_status FROM contact_submissions")).rows[0].mail_status, "retry");
   assert.equal(await sendNextContactMail(), false);
   await ready();
-  await sendNextContactMail(async () => ({ success: true }));
+  // Build the real MIME envelope in memory. No SMTP connection is opened.
+  const sink = nodemailer.createTransport({ streamTransport: true, buffer: true });
+  const pdf = Buffer.from("%PDF-1.4\nfixture\n%%EOF");
+  const encoded = pdf.toString("base64");
+  await pool.query(`INSERT INTO commercial_proposal_files
+    (proposal_id,file_name,mime_type,file_size,file_path)
+    VALUES ($1,'fixture.pdf','application/pdf',$2,$3)`, [id, pdf.length, "data:application/pdf;base64," + encoded]);
+  let captured = "";
+  await sendNextContactMail(async (input) => {
+    const result = await sink.sendMail(buildSmtpMessage({ ...input, from: "sender@example.invalid" }));
+    captured = result.message.toString();
+    return { success: true };
+  });
+  assert.match(captured, /^To: owner@example\.invalid\r?$/m);
+  assert.match(captured, /^Reply-To: test@example\.invalid\r?$/m);
+  assert.match(captured, /Content-Type: application\/pdf/i);
+  assert.match(captured, /filename="?fixture\.pdf/i);
+  assert.ok(captured.includes(encoded));
+  console.log("OK · MIME, получатель, адрес ответа и байты PDF");
   assert.equal((await pool.query("SELECT mail_status FROM contact_submissions")).rows[0].mail_status, "accepted");
   const report = await loadAnalytics({ days: 1 });
   assert.equal(report?.stats.totalContacts, 1);
