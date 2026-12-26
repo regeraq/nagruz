@@ -132,6 +132,7 @@ export interface IStorage {
     customerName?: string | null;
     customerEmail?: string | null;
     customerPhone?: string | null;
+    deliveryAddress?: string | null;
     consent: Consent;
     reserveMinutes?: number;
   }): Promise<CreateOrderResult>;
@@ -575,6 +576,7 @@ export class DrizzleStorage implements IStorage {
     customerName?: string | null;
     customerEmail?: string | null;
     customerPhone?: string | null;
+    deliveryAddress?: string | null;
     consent: Consent;
     reserveMinutes?: number;
   }): Promise<CreateOrderResult> {
@@ -634,6 +636,7 @@ export class DrizzleStorage implements IStorage {
           customerName: input.customerName || null,
           customerEmail: input.customerEmail || null,
           customerPhone: input.customerPhone || null,
+          deliveryAddress: input.deliveryAddress || null,
           paymentDetails: null,
           reservedUntil,
         })
@@ -901,6 +904,7 @@ export class DrizzleStorage implements IStorage {
           customerName: "Удалённый пользователь",
           customerEmail: null,
           customerPhone: null,
+          deliveryAddress: null,
           paymentDetails: null,
           userId: null,
           updatedAt: new Date(),

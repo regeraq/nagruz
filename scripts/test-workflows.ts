@@ -37,11 +37,12 @@ try {
   const { rows } = await pool.query("SELECT mail_status,mail_attempts FROM contact_submissions");
   assert.deepEqual(rows, [{ mail_status: "disabled", mail_attempts: 1 }]);
   await pool.query("INSERT INTO products(id,name,description,sku,specifications,price,stock) VALUES ('fixture','Тест','','T1','',100,3)");
-  const order = { consent, userId: null, productId: "fixture", quantity: 2, paymentMethod: "Тест" };
+  const order = { consent, userId: null, productId: "fixture", quantity: 2, paymentMethod: "Тест", deliveryAddress: "Тестовый адрес" };
   const created = await storage.createOrder(order);
   assert.ok(created.ok);
   assert.equal(created.order.finalAmount, "200.00");
   assert.equal(created.order.paymentStatus, "pending");
+  assert.equal(created.order.deliveryAddress, "Тестовый адрес");
   assert.ok(created.order.reservedUntil);
   assert.equal(created.product.stock, 1);
   await storage.updateOrderStatus(created.order.id, "cancelled");
@@ -100,6 +101,14 @@ try {
   await pool.query("DELETE FROM users WHERE id=$1", [owner.id]);
   assert.equal((await storage.getContactSubmission(linked.id))?.userId, null);
   await storage.deleteContactSubmission(linked.id);
+  const { rows: [buyer] } = await pool.query("INSERT INTO users (email) VALUES ('buyer@example.invalid') RETURNING id");
+  const privateOrder = await storage.createOrder({ ...order, quantity: 1, userId: buyer.id, consent: { ...consent, userId: buyer.id }, deliveryAddress: "Личный адрес тестового покупателя" });
+  assert.ok(privateOrder.ok);
+  assert.equal(privateOrder.order.deliveryAddress, "Личный адрес тестового покупателя");
+  await storage.deleteUser(buyer.id);
+  const anonymized = await storage.getOrder(privateOrder.order.id);
+  assert.equal(anonymized.userId, null);
+  assert.equal(anonymized.deliveryAddress, null);
   const hidden = initialLayout.map(row => ({ ...row, visible: row.id !== "specifications" }));
   assert.equal(readLayout(JSON.stringify(hidden)), initialLayout);
   assert.ok(contentError({ home_layout: JSON.stringify(hidden) }, true));

@@ -1660,12 +1660,12 @@ body::before, html.dark body::before { content: none; }
 .vk-office-head h1 { font-size:clamp(28px,3vw,40px); line-height:1.12; letter-spacing:-.04em; font-weight:500; margin-top:12px; }
 .vk-office { padding:28px 0 64px; }
 .vk-office aside { width:240px; flex:none; border-right:1px solid var(--rule); }
-.vk-office aside nav { position:sticky; top:96px; max-height:calc(100svh - 112px); overflow:auto; padding:4px 16px 8px 4px; }
-.vk-office aside nav > div+div { margin-top:24px; }
-.vk-office nav p { margin:0 12px 8px; color:hsl(var(--muted-foreground)); font-size:13px; }
-.vk-office nav button { display:flex; align-items:center; width:100%; padding:0 12px; gap:12px; font-size:14px; border-radius:8px; margin:2px 0; }
-.vk-office nav button span { margin-left:auto; font:12px "IBM Plex Mono",monospace; }
-.vk-office nav button:hover { background:hsl(var(--muted)); }
+.vk-office aside nav[aria-label="Разделы управления"] { position:sticky; top:96px; max-height:calc(100svh - 112px); overflow:auto; padding:4px 16px 8px 4px; }
+.vk-office aside nav[aria-label="Разделы управления"] > div+div { margin-top:24px; }
+.vk-office nav[aria-label="Разделы управления"] p { margin:0 12px 8px; color:hsl(var(--muted-foreground)); font-size:13px; }
+.vk-office nav[aria-label="Разделы управления"] button { display:flex; align-items:center; width:100%; padding:0 12px; gap:12px; font-size:14px; border-radius:8px; margin:2px 0; }
+.vk-office nav[aria-label="Разделы управления"] button span { margin-left:auto; font:12px "IBM Plex Mono",monospace; }
+.vk-office nav[aria-label="Разделы управления"] button:hover { background:hsl(var(--muted)); }
 .vk-admin button[aria-current=page] { background:hsl(var(--primary)/.12); color:hsl(var(--primary)); font-weight:500; }
 .vk-office-mobile { position:sticky; z-index:30; top:56px; background:hsl(var(--background)); border-bottom:1px solid var(--rule); }
 .vk-office-mobile button { border-radius:8px; min-height:40px; font-size:14px; }

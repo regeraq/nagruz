@@ -194,6 +194,7 @@ export const orders = pgTable("orders", {
   customerName: text("customer_name"),
   customerEmail: text("customer_email"),
   customerPhone: text("customer_phone"),
+  deliveryAddress: text("delivery_address"),
   paymentDetails: text("payment_details"),
   reservedUntil: timestamp("reserved_until"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
@@ -236,6 +237,7 @@ export const createOrderRequestSchema = z.object({
   customerName: z.string().min(2, "Имя должно содержать минимум 2 символа").max(200),
   customerEmail: z.string().email("Введите корректный email"),
   customerPhone: z.string().min(5, "Введите корректный номер телефона").max(50),
+  deliveryAddress: z.string().trim().max(500).nullable().optional(),
 });
 
 export type CreateOrderRequest = z.infer<typeof createOrderRequestSchema>;
