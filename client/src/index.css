@@ -201,10 +201,10 @@
   --opaque-button-border-intensity: 9;
   --elevate-1: rgba(255,255,255, .05);
   --elevate-2: rgba(255,255,255, .10);
-  --background: 220 28% 9%;
+  --background: 220 12% 8%;
   --foreground: 220 14% 94%;
   --border: 220 20% 20%;
-  --card: 220 24% 11%;
+  --card: 220 10% 11%;
   --card-foreground: 220 14% 94%;
   --card-border: 220 20% 16%;
   --sidebar: 220 26% 12%;
@@ -218,8 +218,8 @@
   --popover: 220 24% 13%;
   --popover-foreground: 220 14% 92%;
   --popover-border: 220 20% 20%;
-  --primary: 210 100% 58%;
-  --primary-foreground: 0 0% 100%;
+  --primary: 214 100% 72%;
+  --primary-foreground: 220 25% 8%;
   --secondary: 220 20% 20%;
   --secondary-foreground: 220 14% 90%;
   --muted: 220 20% 18%;
@@ -1401,23 +1401,6 @@ body, html.dark body { background: hsl(var(--background)); }
 body::before, html.dark body::before { content: none; }
 .vk-login, .vk-admin, .vk-profile, .vk-hero { font-variant-numeric: tabular-nums; }
 .vk-login input { background: hsl(var(--background)); font-size: 16px; }
-.vk-hero {
-  padding-block: clamp(6rem, 13vh, 9rem) 4rem;
-  display: grid;
-  align-content: center;
-  min-height: min(94svh, 920px);
-}
-.vk-instrument {
-  color: #f8fafc;
-  background: #192635;
-  border: 1px solid #354555;
-  border-radius: 16px;
-  padding: clamp(1.25rem, 3vw, 2.5rem);
-}
-.vk-instrument figcaption {
-  padding-bottom: 16px;
-  border-bottom: 1px solid #405060;
-}
 :is(.vk-admin, .vk-profile) :is(.shadow-xl,.shadow-2xl,.shadow-lg,.shadow-md) {
   box-shadow: none;
 }
@@ -1441,7 +1424,6 @@ body::before, html.dark body::before { content: none; }
 .vk-admin main { overflow-wrap: anywhere; }
 .vk-admin main [data-slot="chart"] { overflow-wrap: normal; }
 @media (max-width: 639px) {
-  .vk-hero { padding-block: 6rem 2rem; min-height: auto; }
   .vk-admin main > div > .overflow-hidden > div { padding-inline: 16px; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1477,4 +1459,136 @@ body::before, html.dark body::before { content: none; }
   }
   .vk-table td > div.flex { flex-wrap: wrap; }
   .vk-table td button { min-height: 36px; }
+}
+
+/* VoltKeeper — шкала, схема ступеней и паспорт модели */
+:is(.vk-catalog,.vk-login,.vk-info,.vk-header) {
+  --primary: 218 86% 44%;
+  --primary-foreground: 0 0% 100%;
+  --rule: hsl(var(--foreground) / .16);
+  font-variant-numeric: tabular-nums;
+}
+.dark :is(.vk-catalog,.vk-login,.vk-info,.vk-header) {
+  --primary: 214 100% 72%;
+  --primary-foreground: 220 25% 8%;
+  --muted: 220 10% 16%;
+  --muted-foreground: 218 10% 70%;
+  --border: 220 8% 23%;
+}
+:is(.vk-catalog,.vk-info,.vk-login,.vk-header) :focus-visible {
+  outline: 2px solid hsl(var(--primary));
+  outline-offset: 4px;
+}
+:is(.vk-catalog,.vk-info,.vk-login,.vk-header) .lucide { stroke-width: 1.6; }
+.vk-header nav { font-weight: 400; }
+.vk-caption {
+  display:flex;
+  align-items:center;
+  gap:12px;
+  color:hsl(var(--muted-foreground));
+  font-size:14px;
+}
+.vk-caption::before {
+  content:"";
+  width:36px;
+  height:16px;
+  flex:none;
+  background:repeating-linear-gradient(90deg,hsl(var(--primary)) 0 2px,transparent 2px 8px);
+  clip-path:polygon(0 0,10% 0,10% 40%,85% 40%,85% 0,100% 0,100% 100%,0 100%);
+}
+.vk-hero { padding-block:112px 48px; display:grid; align-content:center; min-height:min(100svh,960px); }
+.vk-showcase { display:grid; grid-template-columns: 46fr 54fr; align-items:center; gap:40px 32px; }
+.vk-showcase > * { min-width:0; }
+.vk-intro h1 {
+  font-size:clamp(64px,7.6vw,112px);
+  font-weight:500;
+  letter-spacing:-.055em;
+  line-height:1;
+  overflow-wrap:anywhere;
+  margin:20px 0 24px;
+}
+.vk-intro p { font-size:clamp(18px,1.5vw,22px); line-height:1.5; max-width:42ch; }
+.vk-actions,.vk-purchase { display:flex; align-items:center; gap:12px; }
+.vk-actions { margin-top:32px; flex-wrap:wrap; }
+:is(.vk-actions,.vk-purchase) button { min-height:48px; border-radius:8px; padding:12px 20px; white-space:normal; height:auto; }
+.vk-actions button:last-child { background:none; border-color:transparent; padding-inline:8px; box-shadow:none; }
+.vk-actions button:last-child:hover { color:hsl(var(--primary)); }
+.vk-visual { position:relative; }
+.vk-visual > img,.vk-stack { width:100%; aspect-ratio:640/520; object-fit:contain; height:auto; }
+.vk-visual figcaption {
+  display:flex; justify-content:space-between; gap:12px; align-items:center;
+  font: 400 12px/1.5 "IBM Plex Mono",monospace;
+  color:hsl(var(--muted-foreground)); overflow-wrap:anywhere;
+}
+.vk-visual figcaption::after { content:""; height:1px; background:var(--rule); flex:1; order:1; }
+.vk-visual figcaption span:last-child { order:2; }
+.vk-summary { grid-column:1/-1; display:flex; align-items:center; border-block:1px solid var(--rule); padding:28px 0; gap:24px; }
+.vk-summary dl { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); flex:1; gap:12px; }
+.vk-summary dt,.vk-purchase span { font-size:14px; color:hsl(var(--muted-foreground)); }
+.vk-summary dd,.vk-purchase p { font-size:clamp(20px,2vw,28px); font-weight:500; line-height:1.3; overflow-wrap:anywhere; }
+.vk-summary dd { margin-top:4px; }
+.vk-purchase { border-left:1px solid var(--rule); padding-left:40px; gap:40px; }
+.vk-purchase button { border-color:var(--rule); }
+.vk-catalog > section { scroll-margin-top:72px; }
+.vk-section-head { margin-bottom:40px; text-align:left; }
+.vk-section-head p { margin-inline:0; padding:0; }
+.vk-section-head h1,.vk-catalog h2 { font-weight:500; letter-spacing:-.035em; padding-inline:0; text-wrap:balance; justify-content:start; }
+.vk-section-head h1 { font-size:clamp(36px,5vw,72px); line-height:1.1; }
+.vk-catalog #about .vk-caption { justify-content:center; }
+.vk-benefit,.vk-application {
+  border:none; border-top:1px solid var(--rule); border-radius:0;
+  box-shadow:none; padding:24px 0; background:none;
+}
+.vk-benefit > div { padding:0 12px 0 0; }
+.vk-benefit > div + div { margin-top:12px; }
+:is(.vk-benefit,.vk-application,.vk-info) div[class~="bg-primary/10"] {
+  width:24px; height:24px; background:transparent;
+}
+:is(.vk-benefit,.vk-application,.vk-info) div[class~="bg-primary/10"] svg { width:20px; height:20px; color:hsl(var(--muted-foreground)); }
+.vk-meter { position:relative; width:min(100%,480px); color:hsl(var(--muted-foreground)); }
+.vk-meter figcaption { position:absolute; inset:50% 16% auto; text-align:center; font-size:14px; }
+.vk-meter strong { display:block; font-size:clamp(24px,4vw,48px); color:hsl(var(--foreground)); font-weight:500; line-height:1.2; }
+.vk-login { display:grid; grid-template-columns: 52fr 48fr; min-height:100svh; }
+.vk-cover {
+  background:#181d24; color:#f6f7fa; display:flex; flex-direction:column;
+  justify-content:space-between; padding:clamp(32px,5vw,80px);
+}
+.vk-brand { display:flex; align-items:center; gap:12px; font-size:24px; font-weight:600; letter-spacing:-.04em; }
+.vk-cover .vk-stack { margin:auto; max-width:680px; }
+.vk-cover p { font-size:clamp(24px,2.4vw,40px); line-height:1.2; letter-spacing:-.025em; }
+.vk-login section { align-self:center; width:min(400px,100% - 64px); margin:48px auto; }
+.vk-login h1 { font-weight:500; font-size:clamp(28px,3vw,40px); line-height:1.15; letter-spacing:-.035em; margin:24px 0 12px; }
+.vk-login :is(input,button) { border-radius:8px; }
+.vk-login form > button { margin-top:28px; }
+@media (max-width:1023px) {
+  .vk-showcase { grid-template-columns:1fr 1fr; gap:24px; }
+  .vk-purchase { gap:16px; padding-left:20px; }
+  .vk-actions { gap:4px; }
+}
+@media (max-width:767px) {
+  .vk-login,.vk-showcase,.vk-summary { display:block; }
+  .vk-cover { flex-direction:row; align-items:center; padding:16px 24px; }
+  .vk-cover p { display:none; }
+  .vk-cover .vk-stack { width:96px; margin:0; }
+  .vk-login section { width:min(400px,100% - 40px); margin:40px auto; }
+  .vk-hero { padding-block:96px 0; min-height:0; }
+  .vk-intro h1 { margin:16px 0; }
+  .vk-actions { margin-top:24px; }
+  .vk-visual { max-width:440px; margin:12px auto 24px; }
+  .vk-summary { padding:20px 0; }
+  .vk-summary dl { grid-template-columns:1fr; gap:8px; }
+  .vk-summary dl > div { display:flex; align-items:baseline; gap:12px; justify-content:space-between; }
+  .vk-summary dd { font-size:16px; margin:0; text-align:right; }
+  .vk-purchase { justify-content:space-between; padding:16px 0 0; border:none; border-top:1px solid var(--rule); margin-top:16px; }
+  .vk-section-head { margin-bottom:28px; }
+}
+.vk-visual .vk-stack { touch-action:pan-y pinch-zoom; }
+.vk-catalog #contact :is(form,form > *,form .grid > *) { min-width:0; overflow-wrap:anywhere; }
+.vk-catalog #contact button { white-space:normal; min-height:44px; height:auto; }
+.vk-catalog #contact input { max-width:100%; }
+@media (prefers-reduced-motion:no-preference) {
+  .vk-actions button svg { transition:transform 180ms ease-out; }
+  .vk-actions button:hover svg { transform:translateX(4px); }
+  .vk-actions button:active, .vk-purchase button:active { transform:scale(.985); }
+  .vk-purchase button,.vk-actions button { transition:background-color 180ms ease-out,transform 180ms ease-out; }
 }

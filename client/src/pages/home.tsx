@@ -2,7 +2,7 @@ import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { useCatalog } from "@/hooks/useCatalog";
 import { MAX_CONTACT_BYTES, MAX_CONTACT_FILES } from "@shared/schema";
 import { useState, useEffect, useMemo } from "react";
-import { useCounter } from "@/hooks/use-counter";
+import { LoadStack } from "@/components/load-stack";
 import { 
   Zap, Shield, Gauge, Cable, FileCheck,
   Factory, Battery, Cpu, CheckCircle2, ArrowRight,
@@ -15,7 +15,6 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Separator } from "@/components/ui/separator";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -225,9 +224,9 @@ export default function Home() {
   });
 
   // Extract contact settings
-  const contactEmail = settingsData?.settings?.find((s: any) => s.key === 'contact_email')?.value || 'info@example.com';
-  const contactPhone = settingsData?.settings?.find((s: any) => s.key === 'contact_phone')?.value || '+7 (999) 123-45-67';
-  const contactAddress = settingsData?.settings?.find((s: any) => s.key === 'contact_address')?.value || 'Москва, Россия';
+  const contactEmail = settingsData?.settings?.find((s: any) => s.key === 'contact_email')?.value || '';
+  const contactPhone = settingsData?.settings?.find((s: any) => s.key === 'contact_phone')?.value || '';
+  const contactAddress = settingsData?.settings?.find((s: any) => s.key === 'contact_address')?.value || '';
   const fileUploadEnabled = settingsData?.settings?.find((s: any) => s.key === 'enable_file_upload')?.value !== 'false';
   const contactTelegramRaw = settingsData?.settings?.find((s: any) => s.key === 'contact_telegram')?.value || '';
   const telegramInfo = (() => {
@@ -519,30 +518,6 @@ export default function Home() {
     }
   };
 
-  // Scroll animation hook
-  useEffect(() => {
-    const observerOptions = {
-      threshold: 0.1,
-      rootMargin: "0px 0px -50px 0px"
-    };
-
-    const observer = new IntersectionObserver((entries) => {
-      entries.forEach(entry => {
-        if (entry.isIntersecting) {
-          entry.target.classList.add("visible");
-        }
-      });
-    }, observerOptions);
-
-    document.querySelectorAll(".scroll-animate, .scroll-animate-arrow").forEach(el => {
-      observer.observe(el);
-    });
-
-    return () => observer.disconnect();
-  }, []);
-
-  // Counter animation
-  useCounter();
 
   const stages = Number(/^\s*(\d+)\s*(?:ступ|$)/i.exec(device.steps)?.[1]);
   const hasScale = stages > 0 && stages <= 64;
@@ -553,7 +528,7 @@ export default function Home() {
     ["Тип тока", device.voltage, "voltage"],
   ];
   return (
-    <div className="min-h-screen">
+    <div className="vk-catalog min-h-screen">
       <Navigation 
         selectedDevice={selectedDevice} 
         onDeviceChange={setSelectedDevice}
@@ -563,7 +538,7 @@ export default function Home() {
       {showScrollTop && (
         <button
           onClick={scrollToTop}
-          className="scroll-to-top-btn fixed bottom-4 sm:bottom-6 right-4 sm:right-6 z-40 w-11 h-11 sm:w-12 sm:h-12 bg-primary hover:bg-primary/90 text-primary-foreground rounded-full shadow-lg shadow-primary/40 hover:shadow-primary/60 flex items-center justify-center transition-all duration-300 hover:scale-110 active:scale-95 hover:-translate-y-1"
+          className="fixed bottom-6 right-6 z-40 w-11 h-11 bg-card border rounded-lg flex items-center justify-center hover:bg-muted transition-colors"
           data-testid="button-scroll-top-floating"
           aria-label="Вернуться в начало"
         >
@@ -574,44 +549,33 @@ export default function Home() {
       <section id="hero" className="vk-hero max-w-7xl mx-auto px-4 sm:px-8">
         {catalogFailed ? <div role="alert">Каталог недоступен. <Button variant="outline" onClick={() => reloadCatalog()}>Повторить</Button></div>
         : !currentProduct ? <p role="status">{isLoadingProducts ? "Загрузка каталога…" : "Сейчас нет доступных моделей"}</p>
-        : <div className="grid gap-8 lg:gap-16 lg:grid-cols-[5fr_6fr] items-center">
-          <div className="min-w-0">
-            <div className="flex items-center gap-3 text-sm text-muted-foreground" data-testid="badge-new-equipment">
-              <span className="block h-px w-8 bg-primary" /> {t("home_hero_badge")}
-            </div>
-            <h1 className="mt-4 text-5xl sm:text-6xl font-semibold tracking-tight break-words" data-testid="heading-hero">{device.name}</h1>
+        : <div className="vk-showcase">
+          <div className="vk-intro">
+            <div className="vk-caption" data-testid="badge-new-equipment">{t("home_hero_badge")}</div>
+            <h1 data-testid="heading-hero">{device.name}</h1>
             <p className="mt-4 text-lg text-muted-foreground leading-relaxed" data-testid="text-hero-description">
-              {device.description === "Professional load device" ? "Нагрузочное устройство для испытаний генераторов и источников бесперебойного питания" : device.description}
+              {!device.description || /^(Professional|Powerful|Compact) load device$/.test(device.description) ? "Нагрузочное устройство для испытаний генераторов и источников бесперебойного питания" : device.description}
             </p>
-            <dl className="mt-6 border-y divide-y">
-              {technical.map(([label, value, key]) => <div key={key} className="flex items-baseline justify-between gap-4 py-3" data-testid={`kpi-${key}`}>
-                <dt className="text-sm text-muted-foreground">{label}</dt>
-                <dd className="text-right font-medium tabular-nums" data-testid={`text-${key}`}>{value}</dd>
-              </div>)}
-            </dl>
-            <div className="mt-6 flex flex-wrap gap-3 [&>button]:px-4">
+            <div className="vk-actions">
               <Button size="lg" className="max-sm:w-full" onClick={scrollToContact} data-testid="button-hero-cta-primary">{t("home_hero_cta")}<ArrowRight className="ml-2 w-4 h-4" /></Button>
               <Button size="lg" className="max-sm:w-full" variant="outline" onClick={() => document.getElementById("specifications")?.scrollIntoView()} data-testid="button-hero-cta-secondary">{t("home_hero_cta_secondary")}</Button>
             </div>
           </div>
-          <div className="min-w-0">
-            <figure className="vk-instrument">
-              <figcaption className="flex items-center justify-between gap-4 text-sm">
-                <span className="font-semibold">VoltKeeper</span><span className="font-mono">{currentProduct.sku || device.name}</span>
-              </figcaption>
-              {productImages[0] ? <img src={productImages[0]} alt={device.name} fetchPriority="high" className="w-full h-60 sm:h-80 object-contain my-5" />
-              : <div className="py-12 sm:py-20">
-                <p className="text-sm text-slate-300">Мощность нагрузки</p>
-                <p className="mt-3 text-5xl sm:text-6xl font-medium tracking-tight tabular-nums">{device.power}</p>
-              </div>}
-              {hasScale && <div aria-hidden="true" className="flex h-8 gap-1 items-end">
-                {Array.from({ length: stages }, (_, i) => <span className="flex-1 bg-sky-400" key={i} style={{height: (i+1) % 5 === 0 ? 32 : 20}} />)}
-              </div>}
-              <div className="mt-3 flex justify-between text-sm text-slate-300"><span>{device.steps}</span><span>{device.voltage}</span></div>
-            </figure>
-            <div className="mt-5 flex items-center justify-between gap-4">
-              <div>{!!price && price > 0 && <p className="text-xl font-semibold tabular-nums">{price.toLocaleString("ru-RU")} ₽</p>}
-                <p className="text-sm text-muted-foreground">{currentProduct.stock > 0 ? "В наличии" : "Нет в наличии"}</p>
+          <ModelView key={currentProduct.id} name={device.name} sku={currentProduct.sku || device.name}
+            photo={productImages[0]} stages={hasScale ? stages : undefined} />
+          <div className="vk-summary">
+            <dl>
+              {technical.map(([label, value, key]) => (
+                <div key={key} data-testid={"kpi-" + key}>
+                  <dt>{label}</dt>
+                  <dd data-testid={"text-" + key}>{value}</dd>
+                </div>
+              ))}
+            </dl>
+            <div className="vk-purchase">
+              <div>
+                {!!price && price > 0 && <p>{price.toLocaleString("ru-RU")} ₽</p>}
+                <span>{currentProduct.stock > 0 ? "В наличии" : "Нет в наличии"}</span>
               </div>
               <Button size="lg" variant="outline" disabled={currentProduct.stock <= 0} onClick={handleBuyClick} data-testid="button-hero-buy"><ShoppingCart className="mr-2 w-4 h-4"/>{t("home_hero_buy")}</Button>
             </div>
@@ -619,14 +583,14 @@ export default function Home() {
         </div>}
       </section>
 
-      <section id="purpose" className="py-16 sm:py-20 md:py-24 lg:py-32 scroll-animate">
+      <section id="purpose" className="py-16 lg:py-24">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 md:px-8">
           <div className="grid md:grid-cols-2 gap-8 sm:gap-10 md:gap-12 items-center">
             <div>
-              <Badge variant="secondary" className="mb-4" data-testid="badge-purpose-section">
+              <div className="vk-caption mb-4" data-testid="badge-purpose-section">
                 {t("home_purpose_badge")}
-              </Badge>
-              <h2 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-bold mb-4 sm:mb-6" data-testid="heading-purpose">
+              </div>
+              <h2 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-semibold mb-4 sm:mb-6" data-testid="heading-purpose">
                 {t("home_purpose_title")}
               </h2>
               <p className="text-base sm:text-lg text-muted-foreground mb-4 sm:mb-6 leading-relaxed" data-testid="text-purpose-1">
@@ -637,7 +601,7 @@ export default function Home() {
               </p>
               
               <div className="space-y-3">
-                <h3 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground mb-4" data-testid="heading-parameters">
+                <h3 className="text-sm font-semibold  text-muted-foreground mb-4" data-testid="heading-parameters">
                   {t("home_purpose_params_heading")}
                 </h3>
                 {lines("home_purpose_params").map((label, idx) => {
@@ -646,11 +610,11 @@ export default function Home() {
                   return (
                   <div 
                     key={idx} 
-                    className="flex items-center gap-3 text-foreground scroll-animate"
+                    className="flex items-center gap-3 text-foreground"
                     data-testid={`param-${idx}`}
                   >
-                    <div className="w-10 h-10 rounded-md bg-primary/10 flex items-center justify-center flex-shrink-0 transition-all duration-300 hover:scale-110 hover:bg-primary/20 hover:shadow-lg hover:shadow-primary/30 cursor-pointer group">
-                      <param.icon className="h-5 w-5 text-primary transition-transform duration-300 group-hover:rotate-12" />
+                    <div className="text-muted-foreground">
+                      <param.icon className="h-4 w-4" />
                     </div>
                     <span className="font-medium">{param.label}</span>
                   </div>
@@ -659,23 +623,20 @@ export default function Home() {
               </div>
             </div>
             
-            <div className="w-full flex justify-center animate-fade-up" style={{ animationDelay: "0.3s" }}>
-              <PowerGauge 
-                maxPower={device?.maxPower ? parseInt(device.maxPower.split(" ")[0]) : 100}
-                useEnhancedScale={selectedDevice === "nu-200"}
-              />
+            <div className="w-full flex justify-center">
+              <PowerGauge power={device.power} />
             </div>
           </div>
         </div>
       </section>
 
-      <section id="benefits" className="py-16 sm:py-20 md:py-24 lg:py-32 bg-muted/30 scroll-animate">
+      <section id="benefits" className="py-16 lg:py-24 bg-muted/30">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 md:px-8">
-          <div className="text-center mb-10 sm:mb-12 md:mb-16 animate-fade-up">
-            <Badge variant="secondary" className="mb-4" data-testid="badge-benefits-section">
+          <div className="vk-section-head">
+            <div className="vk-caption mb-4" data-testid="badge-benefits-section">
               {t("home_benefits_badge")}
-            </Badge>
-            <h2 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-bold mb-4" data-testid="heading-benefits">
+            </div>
+            <h2 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-semibold mb-4" data-testid="heading-benefits">
               {t("home_benefits_title")}
             </h2>
             <p className="text-base sm:text-lg text-muted-foreground max-w-3xl mx-auto px-2" data-testid="text-benefits-desc">
@@ -695,7 +656,7 @@ export default function Home() {
               return (
                 <Card
                   key={idx}
-                  className="hover-elevate transition-all duration-300 card-hover stagger-item hover:shadow-lg hover:shadow-primary/10 border-border/50 hover:border-primary/30"
+                  className="vk-benefit"
                   data-testid={`card-benefit-${idx}`}
                 >
                   <CardHeader>
@@ -718,13 +679,13 @@ export default function Home() {
         </div>
       </section>
 
-      <section id="specifications" className="py-16 sm:py-20 md:py-24 lg:py-32 scroll-animate">
+      <section id="specifications" className="py-16 lg:py-24">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 md:px-8">
-          <div className="text-center mb-10 sm:mb-12 md:mb-16 animate-fade-up">
-            <Badge variant="secondary" className="mb-4" data-testid="badge-specs-section">
+          <div className="vk-section-head">
+            <div className="vk-caption mb-4" data-testid="badge-specs-section">
               {t("home_specs_badge")}
-            </Badge>
-            <h2 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-bold mb-4" data-testid="heading-specifications">
+            </div>
+            <h2 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-semibold mb-4" data-testid="heading-specifications">
               {specGroups?.heading || t("home_specs_title")}
             </h2>
             <p className="text-base sm:text-lg text-muted-foreground max-w-3xl mx-auto px-2" data-testid="text-specifications-desc">
@@ -950,34 +911,34 @@ export default function Home() {
             </Tabs>
           )}
 
-          <div className="flex justify-center mt-12 animate-fade-up">
+          <div className="flex justify-center mt-12">
             <Button 
               size="lg" 
               onClick={handleBuyClick}
               data-testid="button-specifications-buy"
-              className="text-base px-10 h-12 shadow-lg shadow-green-600/40 hover:shadow-green-600/70 transition-all duration-300 font-semibold group bg-green-600 hover:bg-green-700 text-white border-0"
+              className="text-base px-10 h-12 shadow-lg shadow-green-600/40 hover:shadow-green-600/70 transition-colors duration-300 font-semibold group bg-green-600 hover:bg-green-700 text-white border-0"
             >
-              <ShoppingCart className="mr-2 h-5 w-5 transition-all duration-300 group-hover:rotate-12" />
+              <ShoppingCart className="mr-2 h-5 w-5 transition-colors duration-300 group-hover:rotate-12" />
               {t("home_specs_order", { device: device.name })}
             </Button>
           </div>
         </div>
       </section>
 
-      <section id="delivery" className="py-16 sm:py-20 md:py-24 lg:py-32 bg-muted/30">
+      <section id="delivery" className="py-16 lg:py-24 bg-muted/30">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 md:px-8">
-          <div className="text-center mb-10 sm:mb-12 md:mb-16 scroll-animate">
-            <Badge variant="secondary" className="mb-4" data-testid="badge-delivery-section">
+          <div className="vk-section-head">
+            <div className="vk-caption mb-4" data-testid="badge-delivery-section">
               {t("home_delivery_badge")}
-            </Badge>
-            <h2 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-bold mb-4" data-testid="heading-delivery">
+            </div>
+            <h2 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-semibold mb-4" data-testid="heading-delivery">
               {t("home_delivery_title")}
             </h2>
             <p className="text-base sm:text-lg text-muted-foreground max-w-3xl mx-auto px-2" data-testid="text-delivery-desc">
               {t("home_delivery_subtitle")}
             </p>
           </div>
-          <div className="grid md:grid-cols-2 gap-4 sm:gap-6 md:gap-8 scroll-animate">
+          <div className="grid md:grid-cols-2 gap-4 sm:gap-6 md:gap-8">
             <Card>
               <CardHeader>
                 <CardTitle className="flex items-center gap-2">
@@ -1027,20 +988,20 @@ export default function Home() {
         </div>
       </section>
 
-      <section id="documentation" className="py-16 sm:py-20 md:py-24 lg:py-32">
+      <section id="documentation" className="py-16 lg:py-24">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 md:px-8">
-          <div className="text-center mb-10 sm:mb-12 md:mb-16 scroll-animate">
-            <Badge variant="secondary" className="mb-4" data-testid="badge-docs-section">
+          <div className="vk-section-head">
+            <div className="vk-caption mb-4" data-testid="badge-docs-section">
               {t("home_docs_badge")}
-            </Badge>
-            <h2 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-bold mb-4" data-testid="heading-documentation">
+            </div>
+            <h2 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-semibold mb-4" data-testid="heading-documentation">
               {t("home_docs_title")}
             </h2>
             <p className="text-base sm:text-lg text-muted-foreground max-w-3xl mx-auto px-2" data-testid="text-documentation-desc">
               {t("home_docs_subtitle")}
             </p>
           </div>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 md:gap-6 mb-8 sm:mb-10 md:mb-12 scroll-animate">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 md:gap-6 mb-8 sm:mb-10 md:mb-12">
             {pairs("home_docs_certs").map((cert, idx) => (
               <Card 
                 key={idx} 
@@ -1084,13 +1045,13 @@ export default function Home() {
       </section>
 
       {/* Product Images Gallery - always show section, with loading state */}
-      <section id="gallery" className="py-16 sm:py-20 md:py-24 lg:py-32 scroll-animate">
+      <section id="gallery" className="py-16 lg:py-24">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 md:px-8">
-          <div className="text-center mb-10 sm:mb-12 md:mb-16 animate-fade-up">
-            <Badge variant="secondary" className="mb-4" data-testid="badge-gallery-section">
+          <div className="vk-section-head">
+            <div className="vk-caption mb-4" data-testid="badge-gallery-section">
               {t("home_gallery_badge")}
-            </Badge>
-            <h2 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-bold mb-4" data-testid="heading-gallery">
+            </div>
+            <h2 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-semibold mb-4" data-testid="heading-gallery">
               {t("home_gallery_title", { device: device.name })}
             </h2>
             <p className="text-base sm:text-lg text-muted-foreground max-w-3xl mx-auto px-2" data-testid="text-gallery-desc">
@@ -1136,7 +1097,7 @@ export default function Home() {
                 return (
                   <div
                     key={`${currentProduct?.id || 'product'}-image-${idx}`}
-                    className="group relative overflow-hidden rounded-xl border border-border hover:border-primary/50 transition-all duration-300 hover:shadow-lg hover:shadow-primary/10 hover:-translate-y-1"
+                    className="group relative overflow-hidden rounded-xl border border-border hover:border-primary/50 transition-colors duration-300 hover:shadow-lg hover:shadow-primary/10 hover:-translate-y-1"
                     data-testid={`gallery-image-${idx}`}
                   >
                     <div 
@@ -1146,7 +1107,7 @@ export default function Home() {
                       <img
                         src={trimmedUrl}
                         alt={`${device.name} - Фото ${idx + 1}`}
-                        className="object-contain transition-transform duration-300 group-hover:scale-105"
+                        className="object-contain"
                         style={{ 
                           maxWidth: '100%', 
                           maxHeight: '580px',
@@ -1185,13 +1146,13 @@ export default function Home() {
         </div>
       </section>
 
-      <section id="applications" className="py-16 sm:py-20 md:py-24 lg:py-32 bg-muted/30">
+      <section id="applications" className="py-16 lg:py-24 bg-muted/30">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 md:px-8">
-          <div className="text-center mb-10 sm:mb-12 md:mb-16 scroll-animate">
-            <Badge variant="secondary" className="mb-4" data-testid="badge-apps-section">
+          <div className="vk-section-head">
+            <div className="vk-caption mb-4" data-testid="badge-apps-section">
               {t("home_apps_badge")}
-            </Badge>
-            <h2 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-bold mb-4" data-testid="heading-applications">
+            </div>
+            <h2 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-semibold mb-4" data-testid="heading-applications">
               {t("home_apps_title")}
             </h2>
             <p className="text-base sm:text-lg text-muted-foreground max-w-3xl mx-auto px-2" data-testid="text-applications-desc">
@@ -1199,14 +1160,14 @@ export default function Home() {
             </p>
           </div>
 
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6 md:gap-8 scroll-animate">
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6 md:gap-8">
             {pairs("home_applications").map((app, idx) => {
               const icons = [Factory, Cpu, Gauge, Shield, Battery, Zap];
               const Icon = icons[idx % icons.length];
               return (
               <div 
                 key={idx} 
-                className="flex flex-col items-center text-center p-5 sm:p-6 rounded-xl hover-elevate bg-card border border-card-border transition-all duration-300"
+                className="vk-application"
                 data-testid={`app-${idx}`}
               >
                 <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-primary/10 flex items-center justify-center mb-3 sm:mb-4">
@@ -1223,12 +1184,12 @@ export default function Home() {
         </div>
       </section>
 
-      <section id="about" className="py-16 sm:py-20 md:py-24 lg:py-32 scroll-animate">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 md:px-8 text-center animate-fade-up">
-          <Badge variant="secondary" className="mb-4" data-testid="badge-about-section">
+      <section id="about" className="py-16 lg:py-24">
+        <div className="max-w-4xl mx-auto px-4 sm:px-6 md:px-8 text-center">
+          <div className="vk-caption mb-4" data-testid="badge-about-section">
             {t("home_about_badge")}
-          </Badge>
-          <h2 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-bold mb-4 sm:mb-6" data-testid="heading-about">
+          </div>
+          <h2 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-semibold mb-4 sm:mb-6" data-testid="heading-about">
             {t("home_about_title")}
           </h2>
           <p className="text-base sm:text-lg text-muted-foreground mb-8 sm:mb-10 md:mb-12 leading-relaxed" data-testid="text-about-desc">
@@ -1242,21 +1203,21 @@ export default function Home() {
                 className="p-3 sm:p-4 md:p-6"
                 data-testid={`stat-${idx}`}
               >
-                <div className="text-3xl sm:text-4xl md:text-5xl font-bold text-primary mb-1 sm:mb-2">{stat.value}</div>
-                <div className="text-[10px] sm:text-xs md:text-sm text-muted-foreground uppercase tracking-wide">{stat.label}</div>
+                <div className="text-3xl sm:text-4xl md:text-5xl font-semibold text-primary mb-1 sm:mb-2">{stat.value}</div>
+                <div className="text-xs sm:text-sm text-muted-foreground ">{stat.label}</div>
               </div>
             ))}
           </div>
         </div>
       </section>
 
-      <section id="contact" className="py-16 sm:py-20 md:py-24 lg:py-32 bg-muted/30 scroll-animate">
+      <section id="contact" className="py-16 lg:py-24 bg-muted/30">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 md:px-8">
-          <div className="text-center mb-8 sm:mb-12 md:mb-16 animate-fade-up">
-            <Badge variant="secondary" className="mb-3 sm:mb-4" data-testid="badge-contact-section">
+          <div className="vk-section-head">
+            <div className="vk-caption mb-4" data-testid="badge-contact-section">
               {t("home_contact_badge")}
-            </Badge>
-            <h2 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-bold mb-3 sm:mb-4" data-testid="heading-contact">
+            </div>
+            <h2 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-semibold mb-3 sm:mb-4" data-testid="heading-contact">
               {t("home_contact_title")}
             </h2>
             <p className="text-sm sm:text-base md:text-base sm:text-lg text-muted-foreground max-w-3xl mx-auto px-2 px-2" data-testid="text-contact-desc">
@@ -1265,7 +1226,7 @@ export default function Home() {
           </div>
 
           <div className="grid lg:grid-cols-5 gap-6 sm:gap-8 lg:gap-12">
-            <div className="lg:col-span-3">
+            <div className="min-w-0 lg:col-span-3">
               <Card>
                 <CardContent className="p-4 sm:p-6">
                   <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4 sm:space-y-6">
@@ -1341,7 +1302,7 @@ export default function Home() {
                       <Label className="text-xs sm:text-sm">{t("home_contact_files")}</Label>
                       <label
                         htmlFor="file-upload"
-                        className="mt-1.5 sm:mt-2 flex flex-col items-center justify-center w-full h-24 sm:h-32 border-2 border-dashed border-border rounded-lg cursor-pointer hover-elevate transition-all"
+                        className="mt-1.5 sm:mt-2 flex flex-col items-center justify-center w-full h-24 sm:h-32 border-2 border-dashed border-border rounded-lg cursor-pointer hover-elevate transition-colors"
                         data-testid="file-drop-zone"
                       >
                         <Upload className="h-6 w-6 sm:h-8 sm:w-8 text-muted-foreground mb-1.5 sm:mb-2" />
@@ -1449,11 +1410,13 @@ export default function Home() {
             </div>
 
             <div className="lg:col-span-2 space-y-4 sm:space-y-6">
+              {(contactPhone || contactEmail || telegramInfo || contactAddress) && (
               <Card>
                 <CardHeader className="p-4 sm:p-6 pb-2 sm:pb-4">
                   <CardTitle className="text-base sm:text-lg">{t("home_contact_info_title")}</CardTitle>
                 </CardHeader>
                 <CardContent className="p-4 sm:p-6 pt-0 sm:pt-0 space-y-3 sm:space-y-4">
+                  {contactPhone && (
                   <div className="flex items-start gap-2.5 sm:gap-3" data-testid="contact-phone">
                     <Phone className="h-4 w-4 sm:h-5 sm:w-5 text-primary mt-0.5 flex-shrink-0" />
                     <div>
@@ -1461,7 +1424,8 @@ export default function Home() {
                       <a href={`tel:${contactPhone.replace(/\D/g, '')}`} className="text-xs sm:text-sm text-muted-foreground hover:text-primary" data-testid="text-phone">{contactPhone}</a>
                     </div>
                   </div>
-                  <Separator />
+                  )}
+                  {contactEmail && (
                   <div className="flex items-start gap-2.5 sm:gap-3" data-testid="contact-email">
                     <Mail className="h-4 w-4 sm:h-5 sm:w-5 text-primary mt-0.5 flex-shrink-0" />
                     <div>
@@ -1469,9 +1433,9 @@ export default function Home() {
                       <a href={`mailto:${contactEmail}`} className="text-xs sm:text-sm text-muted-foreground hover:text-primary break-all" data-testid="text-email">{contactEmail}</a>
                     </div>
                   </div>
+                  )}
                   {telegramInfo && (
                     <>
-                      <Separator />
                       <div className="flex items-start gap-2.5 sm:gap-3" data-testid="contact-telegram">
                         <Send className="h-4 w-4 sm:h-5 sm:w-5 text-primary mt-0.5 flex-shrink-0" />
                         <div>
@@ -1489,7 +1453,7 @@ export default function Home() {
                       </div>
                     </>
                   )}
-                  <Separator />
+                  {contactAddress && (
                   <div className="flex items-start gap-2.5 sm:gap-3" data-testid="contact-address">
                     <MapPin className="h-4 w-4 sm:h-5 sm:w-5 text-primary mt-0.5 flex-shrink-0" />
                     <div>
@@ -1499,9 +1463,10 @@ export default function Home() {
                       </div>
                     </div>
                   </div>
+                  )}
                 </CardContent>
               </Card>
-
+              )}
               <Card className="bg-primary/5 border-primary/20" data-testid="card-response-time">
                 <CardContent className="p-4 sm:pt-6">
                   <div className="text-xs sm:text-sm text-center">
@@ -1523,7 +1488,7 @@ export default function Home() {
             <div className="text-center sm:text-left">
               <div className="flex items-center gap-3 mb-3 sm:mb-4 justify-center sm:justify-start">
                 <div className="w-9 h-9 sm:w-10 sm:h-10 bg-primary rounded-md flex items-center justify-center">
-                  <span className="text-primary-foreground font-bold text-lg sm:text-xl font-mono">{t("footer_brand_mark")}</span>
+                  <span className="text-primary-foreground font-semibold text-lg sm:text-xl font-mono">{t("footer_brand_mark")}</span>
                 </div>
                 <div>
                   <div className="text-sm font-semibold">{device.name}</div>
@@ -1602,5 +1567,30 @@ export default function Home() {
         product={selectedProduct}
       />
     </div>
+  );
+}
+
+function ModelView({ photo, name, sku, stages }: {
+  photo?: string; name: string; sku: string; stages?: number;
+}) {
+  const [diagram, setDiagram] = useState(false);
+  const [broken, setBroken] = useState<string>();
+  const available = !!photo && broken !== photo;
+  const showPhoto = available && !diagram;
+  return (
+    <figure className="vk-visual">
+      {showPhoto
+        ? <img src={photo} alt={name} fetchPriority="high" onError={() => setBroken(photo)} />
+        : <LoadStack stages={stages} />}
+      <figcaption>
+        {available ? (
+          <button type="button" className="min-h-11 text-primary underline underline-offset-4"
+            onClick={() => setDiagram(!diagram)}>
+            {showPhoto ? "Показать 3D-схему" : "Показать фото"}
+          </button>
+        ) : <span>{stages ? "Схема ступеней нагрузки" : "Иллюстрация"}</span>}
+        <span>{sku}</span>
+      </figcaption>
+    </figure>
   );
 }

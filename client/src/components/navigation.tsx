@@ -1,7 +1,7 @@
 import { clearLegacyTokens, logoutSession } from "@/lib/auth";
 import { useState, useEffect } from "react";
 import { useLocation } from "wouter";
-import { Menu, X, Gauge, User, LogOut, Settings } from "lucide-react";
+import { Menu, X, ChevronDown, User, LogOut, Settings } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/theme-toggle";
 import {
@@ -164,10 +164,10 @@ export function Navigation({ selectedDevice = "nu-100", onDeviceChange, availabl
   return (
     <>
       <header
-        className={`fixed top-0 left-0 right-0 z-50 transition-all duration-300 ${
+        className={`vk-header fixed top-0 left-0 right-0 z-50 transition-colors ${
           isScrolled
-            ? "bg-background/95 backdrop-blur-md border-b border-border shadow-sm"
-            : "bg-background/50 backdrop-blur-sm"
+            ? "bg-background border-b border-border"
+            : "bg-background border-b border-transparent"
         }`}
       >
         <nav className="max-w-7xl mx-auto px-3 sm:px-6 md:px-8">
@@ -176,10 +176,10 @@ export function Navigation({ selectedDevice = "nu-100", onDeviceChange, availabl
               <button
                 onClick={() => setLocation("/")}
                 data-testid="button-logo"
-                className="flex items-center gap-1 sm:gap-2 hover-elevate active-elevate-2 rounded-md px-1 sm:px-2 py-1"
+                className="flex items-center gap-2 rounded-md py-1"
               >
                 <img src="/favicon-96.png" className="h-8 w-8" alt="VoltKeeper" />
-                <span className="hidden xl:inline font-semibold">VoltKeeper</span>
+                <span className="hidden sm:inline text-lg tracking-tight font-semibold">VoltKeeper</span>
               </button>
               
               {/* Выбор устройства - теперь видно и на мобильных */}
@@ -191,7 +191,7 @@ export function Navigation({ selectedDevice = "nu-100", onDeviceChange, availabl
                     data-testid="button-device-selector"
                     className="flex items-center gap-1 sm:gap-2 text-xs sm:text-sm h-8 sm:h-9 px-2 sm:px-3"
                   >
-                    <Gauge className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                    <ChevronDown className="order-last h-4 w-4" />
                     <span className="max-w-[80px] sm:max-w-none truncate">
                       {devices.find(d => d.id === selectedDevice)?.name || t("nav_device_fallback")}
                     </span>
