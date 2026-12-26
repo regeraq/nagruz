@@ -10,7 +10,7 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { Lock, Globe, UserPlus, Loader2 } from "lucide-react";
 
-const DEFAULT_NOTICE = "Сайт временно закрыт: идут технические работы.";
+const DEFAULT_NOTICE = "Войдите с существующей учётной записью.";
 
 interface Props {
   settings: { key: string; value?: string | null }[];
@@ -28,8 +28,8 @@ export function AccessManager({ settings, registeredUsers }: Props) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
-  const [privateMode, setPrivateMode] = useState(false);
-  const [registrationEnabled, setRegistrationEnabled] = useState(true);
+  const [privateMode, setPrivateMode] = useState(true);
+  const [registrationEnabled, setRegistrationEnabled] = useState(false);
   const [notice, setNotice] = useState(DEFAULT_NOTICE);
   const [busy, setBusy] = useState(false);
   const hydrated = useRef(false);
@@ -37,8 +37,8 @@ export function AccessManager({ settings, registeredUsers }: Props) {
   // Форма заполняется один раз: последующие refetch не должны затирать ввод.
   useEffect(() => {
     if (hydrated.current || !settings?.length) return;
-    setPrivateMode(readBool(settings, "site_private_mode", false));
-    setRegistrationEnabled(readBool(settings, "registration_enabled", true));
+    setPrivateMode(readBool(settings, "site_private_mode", true));
+    setRegistrationEnabled(readBool(settings, "registration_enabled", false));
     const savedNotice = settings.find((s) => s.key === "site_private_notice")?.value;
     if (savedNotice && String(savedNotice).trim()) setNotice(String(savedNotice));
     hydrated.current = true;

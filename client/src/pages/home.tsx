@@ -1,8 +1,11 @@
-import { useState, useEffect, useRef, useMemo } from "react";
+import { useCurrentUser } from "@/hooks/useCurrentUser";
+import { useCatalog } from "@/hooks/useCatalog";
+import { MAX_CONTACT_BYTES, MAX_CONTACT_FILES } from "@shared/schema";
+import { useState, useEffect, useMemo } from "react";
 import { useCounter } from "@/hooks/use-counter";
 import { 
-  Zap, Shield, Gauge, Thermometer, Cable, FileCheck, 
-  Factory, Battery, Cpu, CheckCircle2, Download, ArrowRight,
+  Zap, Shield, Gauge, Cable, FileCheck,
+  Factory, Battery, Cpu, CheckCircle2, ArrowRight,
   Phone, Mail, MapPin, Upload, X, Loader2, Send, ArrowUp, ShoppingCart
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
@@ -18,7 +21,6 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Navigation } from "@/components/navigation";
 import { PowerGauge } from "@/components/power-gauge";
-import { useRealtimeValidation, ValidationIcon, ValidationMessage, validationRules } from "@/components/form-validation";
 import {
   insertContactSubmissionSchema,
   type InsertContactSubmission,
@@ -132,143 +134,55 @@ export default function Home() {
   const [consentDataProcessing, setConsentDataProcessing] = useState(false);
 
   // === PRODUCTS AND IMAGES STATE ===
-  const [products, setProducts] = useState<Product[]>([]);
-  const [productImages, setProductImages] = useState<string[]>([]);
-  const [isLoadingProducts, setIsLoadingProducts] = useState(true);
-  const [isLoadingImages, setIsLoadingImages] = useState(true);
+  const { data: products = [], isLoading: isLoadingProducts, isError: catalogFailed, refetch: reloadCatalog } = useCatalog();
+  const { data: gallery, isLoading: isLoadingImages } = useQuery({
+    queryKey: ["/api/products", selectedDevice, "images"],
+    enabled: products.some(product => product.id === selectedDevice),
+    staleTime: 60_000,
+    queryFn: async ({ signal }) => {
+      const response = await fetch(`/api/products/${encodeURIComponent(selectedDevice)}/images`, { signal });
+      if (!response.ok) throw new Error("Галерея недоступна");
+      return (await response.json()).images ?? [];
+    },
+  });
 
-  // Load products on mount
-  useEffect(() => {
-    setIsLoadingProducts(true);
-    fetch('/api/products')
-      .then(res => res.json())
-      .then(data => {
-        const arr = Array.isArray(data) ? data : (data.products || data.data || []);
-        setProducts(arr);
-      })
-      .catch(err => console.error('Products error:', err))
-      .finally(() => setIsLoadingProducts(false));
-  }, []);
-
-  // Load images when device changes - simple and reliable approach
-  useEffect(() => {
-    if (!selectedDevice) {
-      setProductImages([]);
-      setIsLoadingImages(false);
-      return;
-    }
-    
-    setIsLoadingImages(true);
-    
-    // Helper to extract and validate images from any source
-    const extractValidImages = (imagesData: any): string[] => {
-      let images: string[] = [];
-      
-      if (!imagesData) return [];
-      
-      // Handle string (JSON or single URL)
-      if (typeof imagesData === 'string') {
-        const trimmed = imagesData.trim();
-        if (trimmed.startsWith('[')) {
-          try {
-            const parsed = JSON.parse(trimmed);
-            images = Array.isArray(parsed) ? parsed : [parsed];
-          } catch {
-            images = trimmed ? [trimmed] : [];
-          }
-        } else if (trimmed) {
-          images = [trimmed];
-        }
-      } else if (Array.isArray(imagesData)) {
-        images = imagesData;
-      }
-      
-      // Filter valid URLs
-      return images.filter((img: any) => {
-        if (!img || typeof img !== 'string') return false;
-        const s = img.trim();
-        return s.length > 0 && (s.startsWith('http') || s.startsWith('data:') || s.startsWith('/'));
-      }).map((img: string) => img.trim());
-    };
-    
-    // Try to get images from multiple sources
-    const loadImages = async () => {
-      let finalImages: string[] = [];
-      
-      // Source 1: Dedicated images endpoint
-      try {
-        const res = await fetch(`/api/products/${selectedDevice}/images?_t=${Date.now()}`);
-        if (res.ok) {
-          const data = await res.json();
-          
-          if (data.images) {
-            finalImages = extractValidImages(data.images);
-          }
-          
-          if (finalImages.length > 0) {
-            return finalImages;
-          }
-        }
-      } catch (err) {
-        console.warn('[Gallery] API fetch error:', err);
-      }
-      
-      // Source 2: Current products state
-      const product = products.find(p => p.id === selectedDevice);
-      if (product) {
-        
-        // Get images array
-        finalImages = extractValidImages(product.images);
-        
-        // Add imageUrl if exists and not already in array
-        if (product.imageUrl) {
-          const mainImg = typeof product.imageUrl === 'string' ? product.imageUrl.trim() : '';
-          if (mainImg && (mainImg.startsWith('http') || mainImg.startsWith('data:') || mainImg.startsWith('/')) && !finalImages.includes(mainImg)) {
-            finalImages.unshift(mainImg);
-          }
-        }
-        
-        if (finalImages.length > 0) {
-          return finalImages;
-        }
-      }
-      
-      // Source 3: Fetch single product directly
-      try {
-        const res = await fetch(`/api/products/${selectedDevice}?_t=${Date.now()}`);
-        if (res.ok) {
-          const product = await res.json();
-          
-          finalImages = extractValidImages(product.images);
-          
-          if (product.imageUrl) {
-            const mainImg = typeof product.imageUrl === 'string' ? product.imageUrl.trim() : '';
-            if (mainImg && (mainImg.startsWith('http') || mainImg.startsWith('data:') || mainImg.startsWith('/')) && !finalImages.includes(mainImg)) {
-              finalImages.unshift(mainImg);
-            }
-          }
-          
-          if (finalImages.length > 0) {
-            return finalImages;
-          }
-        }
-      } catch (err) {
-        console.warn('[Gallery] Single product fetch error:', err);
-      }
-      return [];
-    };
-    
-    loadImages()
-      .then(images => setProductImages(images))
-      .catch(err => {
-        console.error('[Gallery] Fatal error:', err);
-        setProductImages([]);
-      })
-      .finally(() => setIsLoadingImages(false));
-  }, [selectedDevice, products]);
 
   // Current product helper
   const currentProduct = products.find(p => p.id === selectedDevice) || null;
+  const productImages = useMemo(() => {
+  const extractValidImages = (imagesData: any): string[] => {
+    let images: string[] = [];
+    
+    if (!imagesData) return [];
+    
+    // Handle string (JSON or single URL)
+    if (typeof imagesData === 'string') {
+      const trimmed = imagesData.trim();
+      if (trimmed.startsWith('[')) {
+        try {
+          const parsed = JSON.parse(trimmed);
+          images = Array.isArray(parsed) ? parsed : [parsed];
+        } catch {
+          images = trimmed ? [trimmed] : [];
+        }
+      } else if (trimmed) {
+        images = [trimmed];
+      }
+    } else if (Array.isArray(imagesData)) {
+      images = imagesData;
+    }
+    
+    // Filter valid URLs
+    return images.filter((img: any) => {
+      if (!img || typeof img !== 'string') return false;
+      const s = img.trim();
+      return s.length > 0 && (s.startsWith('http') || s.startsWith('data:') || s.startsWith('/'));
+    }).map((img: string) => img.trim());
+  };
+    const images = extractValidImages(gallery);
+    if (images.length) return images;
+    return Array.from(new Set([...extractValidImages(currentProduct?.imageUrl), ...extractValidImages(currentProduct?.images)]));
+  }, [gallery, currentProduct]);
 
   /**
    * Преимущества выбранного товара.
@@ -420,17 +334,17 @@ export default function Home() {
 
   const { toast } = useToast();
 
-  const { data: userData } = useQuery<{ success: boolean; user?: { firstName?: string | null; lastName?: string | null; phone?: string | null; email?: string | null } } | null>({
-    queryKey: ['/api/auth/me'],
-    queryFn: getQueryFn({ on401: "returnNull" }),
-  });
+  const { data: user } = useCurrentUser();
+  const defaults = useMemo(() => ({
+    name: [user?.firstName, user?.lastName].filter(Boolean).join(" "),
+    email: user?.email || "",
+    phone: user?.phone || "",
+  }), [user?.firstName, user?.lastName, user?.email, user?.phone]);
 
   const form = useForm<InsertContactSubmission>({
     resolver: zodResolver(insertContactSubmissionSchema),
     defaultValues: {
-      name: userData && 'success' in userData && userData.success && userData.user ? `${userData.user.firstName || ""} ${userData.user.lastName || ""}`.trim() : "",
-      phone: userData && 'success' in userData && userData.success && userData.user?.phone ? userData.user.phone : "",
-      email: userData && 'success' in userData && userData.success && userData.user?.email ? userData.user.email : "",
+      ...defaults,
       company: "",
       message: "",
       fileName: null,
@@ -439,33 +353,34 @@ export default function Home() {
   });
 
   useEffect(() => {
-    if (userData && 'success' in userData && userData.success && userData.user) {
-      const user = userData.user;
-      form.reset({
-        name: `${user.firstName || ""} ${user.lastName || ""}`.trim(),
-        phone: user.phone || "",
-        email: user.email || "",
-        company: "",
-        message: "",
-        fileName: null,
-        fileData: null,
-      });
+    for (const field of ["name", "email", "phone"] as const) {
+      if (!form.getFieldState(field).isDirty) form.setValue(field, defaults[field]);
     }
-  }, [userData, form]);
+  }, [defaults, form]);
 
   const contactMutation = useMutation({
     mutationFn: async (data: InsertContactSubmission) => {
-      const res = await apiRequest("POST", "/api/contact", data);
+      const files = await Promise.all(selectedFiles.map(file => new Promise<{
+        fileName: string; fileData: string; fileSize: number; mimeType: string;
+      }>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = reader.onabort = () => reject(new Error("Не удалось прочитать файл. Выберите его заново."));
+        reader.onload = () => resolve({
+          fileName: file.name, fileData: String(reader.result), fileSize: file.size, mimeType: file.type,
+        });
+        reader.readAsDataURL(file);
+      })));
+      const res = await apiRequest("POST", "/api/contact", { ...data, files, consentPersonalData: true });
       return await res.json();
     },
     onSuccess: (response: any) => {
       toast({
-        title: "Заявка отправлена!",
+        title: response?.filesFailed ? "Проверьте вложения" : "Заявка принята",
         description: response?.message || "Мы свяжемся с вами в ближайшее время.",
         variant: "default",
       });
       queueMicrotask(() => {
-        form.reset();
+        form.reset({ ...defaults, message: "", company: "" });
         setSelectedFiles([]);
         setConsentPersonalData(false);
         setConsentDataProcessing(false);
@@ -492,8 +407,13 @@ export default function Home() {
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
 
-    const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB
-    const MAX_TOTAL_SIZE = 50 * 1024 * 1024; // 50MB total limit
+    const MAX_FILE_SIZE = MAX_CONTACT_BYTES;
+    const MAX_TOTAL_SIZE = MAX_CONTACT_BYTES;
+    if (files.length + selectedFiles.length > MAX_CONTACT_FILES) {
+      toast({ title: "Можно выбрать до 20 файлов", variant: "destructive" });
+      e.target.value = "";
+      return;
+    }
     const ALLOWED_TYPES = [
       'application/pdf',
       'application/msword',
@@ -521,7 +441,7 @@ export default function Home() {
       if (totalSize + file.size > MAX_TOTAL_SIZE) {
         toast({
           title: "Превышен общий размер",
-          description: `Общий размер всех файлов не должен превышать 50 МБ`,
+          description: `Общий размер всех файлов не должен превышать 10 МБ`,
           variant: "destructive",
         });
         break;
@@ -551,67 +471,12 @@ export default function Home() {
       totalSize += file.size;
     }
 
-    if (validFiles.length > 0) {
-      const newFiles = [...selectedFiles, ...validFiles];
-      setSelectedFiles(newFiles);
-
-      // Update form with files array
-      Promise.all(
-        newFiles.map(file => 
-          new Promise<{fileName: string; fileData: string; mimeType: string; fileSize: number}>((resolve) => {
-            const reader = new FileReader();
-            reader.onloadend = () => {
-              resolve({
-                fileName: file.name,
-                fileData: reader.result as string,
-                mimeType: file.type,
-                fileSize: file.size,
-              });
-            };
-            reader.readAsDataURL(file);
-          })
-        )
-      ).then(filesData => {
-        form.setValue("files", filesData);
-        // Keep old fields for backward compatibility (set to null)
-        form.setValue("fileName", null);
-        form.setValue("fileData", null);
-      });
-    }
-
-    // Reset input
-    e.target.value = '';
+    if (validFiles.length) setSelectedFiles([...selectedFiles, ...validFiles]);
+    e.target.value = "";
   };
 
   const removeFile = (index: number) => {
-    const newFiles = selectedFiles.filter((_, i) => i !== index);
-    setSelectedFiles(newFiles);
-
-    if (newFiles.length === 0) {
-      form.setValue("files", undefined);
-      form.setValue("fileName", null);
-      form.setValue("fileData", null);
-    } else {
-      // Update form with remaining files
-      Promise.all(
-        newFiles.map(file => 
-          new Promise<{fileName: string; fileData: string; mimeType: string; fileSize: number}>((resolve) => {
-            const reader = new FileReader();
-            reader.onloadend = () => {
-              resolve({
-                fileName: file.name,
-                fileData: reader.result as string,
-                mimeType: file.type,
-                fileSize: file.size,
-              });
-            };
-            reader.readAsDataURL(file);
-          })
-        )
-      ).then(filesData => {
-        form.setValue("files", filesData);
-      });
-    }
+    setSelectedFiles(files => files.filter((_, i) => i !== index));
   };
 
   const onSubmit = (data: InsertContactSubmission) => {
@@ -623,13 +488,13 @@ export default function Home() {
       });
       return;
     }
-    contactMutation.mutate({ ...data, consentPersonalData: true } as any);
+    contactMutation.mutate(data);
   };
 
   // Ошибки показываем только после первой попытки отправки, иначе подсказки
   // выскакивают уже на первом введённом символе.
   const setField = (field: "name" | "phone" | "email" | "company" | "message", value: string) => {
-    form.setValue(field, value, { shouldValidate: form.formState.isSubmitted });
+    form.setValue(field, value, { shouldDirty: true, shouldValidate: form.formState.isSubmitted });
   };
 
   const fieldError = (field: "name" | "phone" | "email" | "company" | "message") => {
@@ -679,6 +544,14 @@ export default function Home() {
   // Counter animation
   useCounter();
 
+  const stages = Number(/^\s*(\d+)\s*(?:ступ|$)/i.exec(device.steps)?.[1]);
+  const hasScale = stages > 0 && stages <= 64;
+  const price = currentProduct && Number(currentProduct.price);
+  const technical = [
+    ["Мощность", device.power, "power"],
+    ["Регулировка", device.steps, "steps"],
+    ["Тип тока", device.voltage, "voltage"],
+  ];
   return (
     <div className="min-h-screen">
       <Navigation 
@@ -698,86 +571,52 @@ export default function Home() {
         </button>
       )}
 
-      <section
-        id="hero"
-        className="relative min-h-screen flex items-center justify-center overflow-hidden page-load"
-      >
-        <div className="absolute inset-0 bg-grid-pattern opacity-30 animate-fade-up" />
-        
-        <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 md:px-8 py-16 sm:py-24 md:py-32 lg:py-40 text-center">
-          <Badge 
-            variant="secondary" 
-            className="mb-4 sm:mb-6 text-xs sm:text-sm font-medium px-3 sm:px-4 py-1.5 sm:py-2 animate-fade-scale"
-            data-testid="badge-new-equipment"
-          >
-            {t("home_hero_badge")}
-          </Badge>
-          
-          <h1 className="text-3xl sm:text-4xl md:text-5xl lg:text-7xl font-bold mb-4 sm:mb-6 bg-clip-text text-transparent bg-gradient-to-r from-foreground to-foreground/70 animate-fade-up leading-tight" style={{ animationDelay: "0.1s" }} data-testid="heading-hero">
-            {device.name}
-          </h1>
-          
-          <p className="text-base sm:text-lg md:text-xl lg:text-2xl text-muted-foreground max-w-4xl mx-auto mb-6 sm:mb-8 leading-relaxed animate-fade-up px-2" style={{ animationDelay: "0.2s" }} data-testid="text-hero-description">
-            {device.description}
-          </p>
-          
-          <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-3 md:gap-4 mb-8 sm:mb-12 animate-fade-up" style={{ animationDelay: "0.3s" }}>
-            <div className="flex items-center gap-1.5 sm:gap-2 bg-card px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-lg border border-card-border hover:border-primary/50 transition-all duration-300 cursor-pointer hover-fade-up-animation" data-testid="kpi-power">
-              <Gauge className="h-4 sm:h-5 w-4 sm:w-5 text-primary" />
-              <span className="font-mono text-xs sm:text-sm font-semibold" data-testid="text-power" key={selectedDevice}>{device?.power ? parseInt(device.power) : "—"}</span>
-              <span className="font-mono text-xs sm:text-sm font-semibold">{t("home_hero_unit_kw")}</span>
+      <section id="hero" className="vk-hero max-w-7xl mx-auto px-4 sm:px-8">
+        {catalogFailed ? <div role="alert">Каталог недоступен. <Button variant="outline" onClick={() => reloadCatalog()}>Повторить</Button></div>
+        : !currentProduct ? <p role="status">{isLoadingProducts ? "Загрузка каталога…" : "Сейчас нет доступных моделей"}</p>
+        : <div className="grid gap-8 lg:gap-16 lg:grid-cols-[5fr_6fr] items-center">
+          <div className="min-w-0">
+            <div className="flex items-center gap-3 text-sm text-muted-foreground" data-testid="badge-new-equipment">
+              <span className="block h-px w-8 bg-primary" /> {t("home_hero_badge")}
             </div>
-            <div className="flex items-center gap-1.5 sm:gap-2 bg-card px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-lg border border-card-border hover:border-tech-cyan/50 transition-all duration-300 cursor-pointer hover-fade-up-animation" data-testid="kpi-steps">
-              <Zap className="h-4 sm:h-5 w-4 sm:w-5 text-tech-cyan" />
-              <span className="font-mono text-xs sm:text-sm font-semibold" data-testid="text-steps">{device.steps}</span>
-            </div>
-            <div className="flex items-center gap-1.5 sm:gap-2 bg-card px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-lg border border-card-border hover:border-chart-3/50 transition-all duration-300 cursor-pointer hover-fade-up-animation" data-testid="kpi-voltage">
-              <Cable className="h-4 sm:h-5 w-4 sm:w-5 text-chart-3" />
-              <span className="font-mono text-xs sm:text-sm font-semibold" data-testid="text-voltage">{device.voltage}</span>
+            <h1 className="mt-4 text-5xl sm:text-6xl font-semibold tracking-tight break-words" data-testid="heading-hero">{device.name}</h1>
+            <p className="mt-4 text-lg text-muted-foreground leading-relaxed" data-testid="text-hero-description">
+              {device.description === "Professional load device" ? "Нагрузочное устройство для испытаний генераторов и источников бесперебойного питания" : device.description}
+            </p>
+            <dl className="mt-6 border-y divide-y">
+              {technical.map(([label, value, key]) => <div key={key} className="flex items-baseline justify-between gap-4 py-3" data-testid={`kpi-${key}`}>
+                <dt className="text-sm text-muted-foreground">{label}</dt>
+                <dd className="text-right font-medium tabular-nums" data-testid={`text-${key}`}>{value}</dd>
+              </div>)}
+            </dl>
+            <div className="mt-6 flex flex-wrap gap-3 [&>button]:px-4">
+              <Button size="lg" className="max-sm:w-full" onClick={scrollToContact} data-testid="button-hero-cta-primary">{t("home_hero_cta")}<ArrowRight className="ml-2 w-4 h-4" /></Button>
+              <Button size="lg" className="max-sm:w-full" variant="outline" onClick={() => document.getElementById("specifications")?.scrollIntoView()} data-testid="button-hero-cta-secondary">{t("home_hero_cta_secondary")}</Button>
             </div>
           </div>
-          
-          <div className="flex flex-col gap-3 sm:flex-row sm:gap-4 justify-center items-center animate-fade-up px-4 sm:px-0" style={{ animationDelay: "0.4s" }}>
-            <div className="arrow-button w-full sm:w-auto">
-              <Button 
-                size="lg" 
-                onClick={scrollToContact}
-                data-testid="button-hero-cta-primary"
-                className="text-sm sm:text-base w-full sm:w-auto px-6 sm:px-8 h-11 sm:h-12 magnetic-btn shadow-lg shadow-primary/40 hover:shadow-primary/70 hover:-translate-y-1 transition-all duration-300 font-semibold"
-              >
-                {t("home_hero_cta")}
-                <ArrowRight className="ml-2 h-4 sm:h-5 w-4 sm:w-5 animated-arrow" />
-              </Button>
-            </div>
-            <div className="arrow-button w-full sm:w-auto">
-              <Button 
-                size="lg" 
-                variant="outline"
-                onClick={() => document.getElementById("specifications")?.scrollIntoView({ behavior: "smooth" })}
-                data-testid="button-hero-cta-secondary"
-                className="text-sm sm:text-base w-full sm:w-auto px-6 sm:px-8 h-11 sm:h-12 magnetic-btn shadow-lg shadow-primary/20 hover:shadow-primary/40 hover:-translate-y-1 transition-all duration-300 font-semibold border-primary/50 hover:border-primary/80"
-              >
-                {t("home_hero_cta_secondary")}
-                <ArrowRight className="ml-2 h-4 sm:h-5 w-4 sm:w-5 animated-arrow" />
-              </Button>
+          <div className="min-w-0">
+            <figure className="vk-instrument">
+              <figcaption className="flex items-center justify-between gap-4 text-sm">
+                <span className="font-semibold">VoltKeeper</span><span className="font-mono">{currentProduct.sku || device.name}</span>
+              </figcaption>
+              {productImages[0] ? <img src={productImages[0]} alt={device.name} fetchPriority="high" className="w-full h-60 sm:h-80 object-contain my-5" />
+              : <div className="py-12 sm:py-20">
+                <p className="text-sm text-slate-300">Мощность нагрузки</p>
+                <p className="mt-3 text-5xl sm:text-6xl font-medium tracking-tight tabular-nums">{device.power}</p>
+              </div>}
+              {hasScale && <div aria-hidden="true" className="flex h-8 gap-1 items-end">
+                {Array.from({ length: stages }, (_, i) => <span className="flex-1 bg-sky-400" key={i} style={{height: (i+1) % 5 === 0 ? 32 : 20}} />)}
+              </div>}
+              <div className="mt-3 flex justify-between text-sm text-slate-300"><span>{device.steps}</span><span>{device.voltage}</span></div>
+            </figure>
+            <div className="mt-5 flex items-center justify-between gap-4">
+              <div>{!!price && price > 0 && <p className="text-xl font-semibold tabular-nums">{price.toLocaleString("ru-RU")} ₽</p>}
+                <p className="text-sm text-muted-foreground">{currentProduct.stock > 0 ? "В наличии" : "Нет в наличии"}</p>
+              </div>
+              <Button size="lg" variant="outline" disabled={currentProduct.stock <= 0} onClick={handleBuyClick} data-testid="button-hero-buy"><ShoppingCart className="mr-2 w-4 h-4"/>{t("home_hero_buy")}</Button>
             </div>
           </div>
-          <div className="mt-6 sm:mt-12 flex justify-center animate-fade-up px-4 sm:px-0" style={{ animationDelay: "0.5s" }}>
-            <Button 
-              size="lg" 
-              onClick={handleBuyClick}
-              data-testid="button-hero-buy"
-              className="text-sm sm:text-base w-full sm:w-auto px-8 sm:px-12 h-11 sm:h-12 magnetic-btn shadow-lg shadow-green-600/40 hover:shadow-green-600/70 hover:-translate-y-1 transition-all duration-300 font-semibold group bg-green-600 hover:bg-green-700 text-white border-0"
-            >
-              <ShoppingCart className="mr-2 h-4 sm:h-5 w-4 sm:w-5 transition-all duration-300 group-hover:rotate-12" />
-              {t("home_hero_buy")}
-            </Button>
-          </div>
-          
-          <div className="mt-8 sm:mt-16 text-xs text-muted-foreground uppercase tracking-wider animate-float hidden sm:block">
-            {t("home_hero_scroll")}
-          </div>
-        </div>
+        </div>}
       </section>
 
       <section id="purpose" className="py-16 sm:py-20 md:py-24 lg:py-32 scroll-animate">
@@ -1510,9 +1349,10 @@ export default function Home() {
                           {t("home_contact_files_hint")}
                         </span>
                         <span className="text-xs text-muted-foreground mt-1">
-                          {t("home_contact_files_limits")}
+                          {t("home_contact_files_limits").replace(/50 МБ/g, "10 МБ")}
                         </span>
                         <input
+                          disabled={contactMutation.isPending}
                           id="file-upload"
                           type="file"
                           className="hidden"

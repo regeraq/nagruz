@@ -5,7 +5,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Lock } from "lucide-react";
 import { SITE_ACCESS_QUERY_KEY } from "@/hooks/useSiteAccess";
 
 /**
@@ -20,7 +19,7 @@ export function SiteLocked({ notice }: { notice: string }) {
   const [isLoading, setIsLoading] = useState(false);
 
   useEffect(() => {
-    document.title = "Сайт закрыт — вход";
+    document.title = "Вход в VoltKeeper";
   }, []);
 
   async function onSubmit(e: React.FormEvent) {
@@ -60,13 +59,11 @@ export function SiteLocked({ notice }: { notice: string }) {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-background px-4 py-10">
-      <Card className="w-full max-w-md shadow-lg">
+    <div className="vk-login min-h-screen flex items-center justify-center bg-background px-4 py-10">
+      <Card className="w-full max-w-md shadow-sm rounded-2xl">
         <CardHeader className="space-y-3">
-          <div className="w-11 h-11 rounded-xl bg-muted flex items-center justify-center">
-            <Lock className="w-5 h-5 text-muted-foreground" />
-          </div>
-          <CardTitle className="text-xl">Доступ по входу</CardTitle>
+          <img src="/favicon-96.png" width="48" height="48" alt="" />
+          <CardTitle className="text-2xl font-semibold">Вход в VoltKeeper</CardTitle>
           <CardDescription className="text-sm">{notice}</CardDescription>
         </CardHeader>
         <CardContent>
@@ -110,9 +107,6 @@ export function SiteLocked({ notice }: { notice: string }) {
               {isLoading ? "Вход..." : "Войти"}
             </Button>
 
-            <p className="text-xs text-muted-foreground text-center">
-              Регистрация закрыта. Войти могут только те, у кого уже есть аккаунт.
-            </p>
           </form>
         </CardContent>
       </Card>

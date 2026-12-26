@@ -133,7 +133,7 @@ export const requireSuperAdmin = requireRole("superadmin");
  */
 export async function optionalAuthenticate(
   req: AuthRequest,
-  res: Response,
+  _res: Response,
   next: NextFunction
 ): Promise<void> {
   try {

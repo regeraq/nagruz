@@ -1,3 +1,8 @@
+function orderLabel(count: number) {
+  const form = new Intl.PluralRules("ru").select(count);
+  return form === "one" ? "заказ" : form === "few" ? "заказа" : "заказов";
+}
+
 import { clearLegacyTokens, logoutSession } from "@/lib/auth";
 import { useState, useEffect, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -21,31 +26,17 @@ import { Progress } from "@/components/ui/progress";
 import { 
   User, Package, Heart, Bell, Settings, Edit2, Save, X, CheckCircle2, 
   XCircle, Clock, Trash2, ShoppingCart, Plus, Minus, Shield, 
-  CreditCard, MapPin, Calendar, TrendingUp, Award, LogOut,
+  CreditCard, Calendar, TrendingUp, Award, LogOut,
   Eye, EyeOff, Mail, Phone, Lock, ChevronRight, Sparkles,
   Download, FileText, AlertTriangle, CheckCheck, Star, Zap,
   Activity, BarChart3, Crown, Gift, Upload, RotateCcw, Ban,
-  Monitor, Smartphone, ShieldCheck, FileCheck2, Send, RefreshCw
+  Monitor, Smartphone, FileCheck2, Send, RefreshCw
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { format, formatDistanceToNow } from "date-fns";
 import { ru } from "date-fns/locale/ru";
 
-interface UserData {
-  id: string;
-  email: string;
-  firstName?: string | null;
-  lastName?: string | null;
-  avatar?: string | null;
-  phone?: string | null;
-  role: string;
-  isEmailVerified: boolean;
-  isPhoneVerified: boolean;
-  isBlocked?: boolean;
-  lastLoginAt?: string | null;
-  updatedAt?: string | null;
-  createdAt: string;
-}
+import { useCurrentUser } from "@/hooks/useCurrentUser";
 
 interface SessionInfo {
   id: string;
@@ -127,24 +118,7 @@ export default function Profile() {
     isLoading,
     isError: isUserError,
     refetch: refetchUser,
-  } = useQuery<UserData>({
-    queryKey: ["/api/auth/me"],
-    queryFn: async () => {
-
-      const res = await fetch("/api/auth/me", {
-        
-        credentials: "include",
-      });
-
-      // 401 — это «не вошёл», всё остальное — сбой сети или сервера.
-      // Раньше оба случая показывали экран «Требуется авторизация», и человек
-      // с живой сессией шёл логиниться заново при обычном обрыве связи.
-      if (res.status === 401) return null as unknown as UserData;
-      if (!res.ok) throw new Error(`Не удалось загрузить профиль (${res.status})`);
-      const data = await res.json();
-      return data.user;
-    },
-  });
+  } = useCurrentUser();
 
   const { data: orders = [] } = useQuery({
     queryKey: ["/api/orders/user"],
@@ -356,9 +330,6 @@ export default function Profile() {
         throw new Error("Данные пользователя или товара недоступны");
       }
 
-      const productPrice = parseFloat(selectedProduct.price);
-      const totalAmount = productPrice * quantity;
-      const finalAmount = totalAmount;
 
       let customerName = "Покупатель";
       const firstName = userData.firstName?.trim() || "";
@@ -1224,21 +1195,19 @@ export default function Profile() {
   const unreadNotifications = notifications.filter((n: any) => !n.isRead).length;
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50/30 to-indigo-50/20 dark:from-slate-950 dark:via-blue-950/20 dark:to-indigo-950/10">
+    <div className="vk-profile min-h-screen bg-background">
       {/* Hero Profile Section */}
       <div className="relative overflow-hidden">
-        <div className="absolute inset-0 bg-gradient-to-br from-blue-600 via-indigo-600 to-violet-700 dark:from-blue-800 dark:via-indigo-800 dark:to-violet-900" />
-        <div className="absolute inset-0 bg-[url('data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNjAiIGhlaWdodD0iNjAiIHZpZXdCb3g9IjAgMCA2MCA2MCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48ZyBmaWxsPSJub25lIiBmaWxsLXJ1bGU9ImV2ZW5vZGQiPjxnIGZpbGw9IiNmZmYiIGZpbGwtb3BhY2l0eT0iMC4wNSI+PGNpcmNsZSBjeD0iMzAiIGN5PSIzMCIgcj0iMiIvPjwvZz48L2c+PC9zdmc+')] opacity-50" />
+        <div className="absolute inset-0 bg-slate-900" />
         
-        <div className="relative container mx-auto px-4 py-6 sm:py-8 pt-20 sm:pt-24 pb-24 sm:pb-32">
+        <div className="relative container mx-auto px-4 py-6 sm:py-8 pt-20 sm:pt-24 pb-16 sm:pb-20">
           <div className="max-w-6xl mx-auto">
             <div className="flex flex-col items-center text-center lg:flex-row lg:items-center lg:text-left gap-4 sm:gap-6 lg:gap-8">
               {/* Avatar Section */}
               <div className="relative group">
-                <div className="absolute -inset-1 bg-gradient-to-r from-pink-500 via-purple-500 to-cyan-500 rounded-full blur opacity-40 group-hover:opacity-60 transition duration-500" />
-                <Avatar className="relative w-20 h-20 sm:w-28 sm:h-28 lg:w-36 lg:h-36 border-4 border-white/20 shadow-2xl">
+                <Avatar className="relative w-20 h-20 sm:w-28 sm:h-28 lg:w-24 lg:h-24 border-2 border-white/20">
                   <AvatarImage src={userData.avatar || undefined} className="object-cover" />
-                  <AvatarFallback className="text-2xl sm:text-3xl lg:text-4xl font-bold bg-gradient-to-br from-white/20 to-white/5 text-white">
+                  <AvatarFallback className="text-2xl sm:text-3xl lg:text-4xl font-bold bg-slate-700 text-white">
                     {getUserInitials()}
                   </AvatarFallback>
                 </Avatar>
@@ -1291,7 +1260,7 @@ export default function Profile() {
                   </div>
                   <div className="flex items-center gap-1.5 sm:gap-2 text-white/80">
                     <Package className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                    <span className="text-xs sm:text-sm">{orders.length} заказов</span>
+                    <span className="text-xs sm:text-sm">{orders.length} {orderLabel(orders.length)}</span>
                   </div>
                   <div className="flex items-center gap-1.5 sm:gap-2 text-white/80">
                     <Heart className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
@@ -1323,15 +1292,6 @@ export default function Profile() {
           </div>
         </div>
         
-        {/* Decorative Wave */}
-        <div className="absolute bottom-0 left-0 right-0">
-          <svg viewBox="0 0 1440 100" fill="none" xmlns="http://www.w3.org/2000/svg" className="w-full">
-            <path 
-              d="M0 100V50C240 80 480 20 720 50C960 80 1200 20 1440 50V100H0Z" 
-              className="fill-slate-50 dark:fill-slate-950"
-            />
-          </svg>
-        </div>
       </div>
 
       <div className="container mx-auto px-3 sm:px-4 -mt-12 sm:-mt-16 relative z-10 pb-8 sm:pb-12">
@@ -1851,9 +1811,12 @@ export default function Profile() {
                                     <StatusIcon className={`w-5 h-5 ${statusConfig.color}`} />
                                   </div>
                                   <div>
-                                    <p className="font-semibold">Заказ #{order.id.slice(0, 8)}</p>
+                                    <p className="font-semibold">Заказ №{order.id}</p>
                                     <p className="text-sm text-muted-foreground">
                                       {format(new Date(order.createdAt), "d MMMM yyyy, HH:mm", { locale: ru })}
+                                    {order.paymentStatus === "pending" && order.reservedUntil && (
+                                      <span className="block">Резерв до {new Date(order.reservedUntil).toLocaleString("ru-RU")}</span>
+                                    )}
                                     </p>
                                   </div>
                                 </div>

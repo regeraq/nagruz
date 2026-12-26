@@ -15,6 +15,7 @@
 #   KEEP_MIN       = 7           (минимум файлов каждого типа, даже если они старше KEEP_DAYS)
 
 set -euo pipefail
+umask 077
 
 # -------- Подгружаем настройки --------
 # Переменные из окружения приоритетнее файла: pre-deploy бэкап запускается
@@ -82,8 +83,9 @@ pg_dump "$DATABASE_URL" \
     --no-owner \
     --no-privileges \
     --format=custom \
-    --file="$DB_FILE"
-DB_SIZE="$(du -h "$DB_FILE" | cut -f1)"
+    --file="$DB_FILE.partial"
+pg_restore --list "$DB_FILE.partial" >/dev/null
+DB_SIZE="$(du -h "$DB_FILE.partial" | cut -f1)"
 echo "[backup] DB dump size: $DB_SIZE"
 
 # -------- 2. Архив файлов --------
@@ -104,11 +106,11 @@ NGINX_CONF="/etc/nginx/sites-available/loaddevice"
 ECOSYSTEM="$PROJECT_DIR/ecosystem.config.cjs"
 [ -r "$ECOSYSTEM" ] && BACKUP_PATHS+=("${ECOSYSTEM#/}")
 
-if [ ${#BACKUP_PATHS[@]} -eq 0 ]; then
-    echo "[backup] WARN: нечего архивировать кроме дампа БД"
-else
-    tar -czf "$FILES_FILE" --ignore-failed-read -C / "${BACKUP_PATHS[@]}"
-fi
+[ "${#BACKUP_PATHS[@]}" -gt 0 ] || { echo "[backup] Нет файлов для архива"; exit 1; }
+tar -czf "$FILES_FILE.partial" -C / "${BACKUP_PATHS[@]}"
+tar -tzf "$FILES_FILE.partial" >/dev/null
+mv "$FILES_FILE.partial" "$FILES_FILE"
+mv "$DB_FILE.partial" "$DB_FILE"
 
 FILES_SIZE="$(du -h "$FILES_FILE" 2>/dev/null | cut -f1 || echo '0')"
 echo "[backup] Files archive size: $FILES_SIZE"

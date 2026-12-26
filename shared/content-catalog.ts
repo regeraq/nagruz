@@ -107,7 +107,7 @@ export const CONTENT_GROUPS: ContentGroupDef[] = [
     id: "home",
     label: "Главная — герой и назначение",
     items: [
-      { key: "home_hero_badge", label: "Бейдж над заголовком", fallback: "Новое оборудование 2025 года", section: "hero" },
+      { key: "home_hero_badge", label: "Бейдж над заголовком", fallback: "Нагрузочные устройства", section: "hero" },
       { key: "home_hero_cta", label: "Кнопка «получить спецификацию»", fallback: "Получить спецификацию", section: "hero" },
       { key: "home_hero_cta_secondary", label: "Кнопка «характеристики»", fallback: "Технические характеристики", section: "hero" },
       { key: "home_hero_buy", label: "Кнопка «Купить»", fallback: "Купить", section: "hero" },
@@ -247,7 +247,7 @@ export const CONTENT_GROUPS: ContentGroupDef[] = [
       { key: "home_contact_message_ph", label: "Подсказка сообщения", fallback: "Опишите ваши требования и вопросы...", section: "contact" },
       { key: "home_contact_files", label: "Подпись файлов", fallback: "Прикрепить файлы (опционально)", section: "contact" },
       { key: "home_contact_files_hint", label: "Подсказка выбора файлов", fallback: "Нажмите для выбора файлов", section: "contact" },
-      { key: "home_contact_files_limits", label: "Ограничения файлов", fallback: "До 10 МБ каждый, до 50 МБ общий размер", section: "contact" },
+      { key: "home_contact_files_limits", label: "Ограничения файлов", fallback: "До 20 файлов, всего до 10 МБ", section: "contact" },
       { key: "home_contact_consent_pd", label: "Согласие на обработку ПД", fallback: "Я даю согласие на обработку персональных данных *", section: "contact", multiline: true },
       { key: "home_contact_submit", label: "Кнопка отправки", fallback: "Получить коммерческое предложение", section: "contact" },
       { key: "home_contact_sending", label: "Текст во время отправки", fallback: "Отправка...", section: "contact" },

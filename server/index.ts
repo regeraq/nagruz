@@ -120,7 +120,7 @@ app.use('/api', (req, res, next) => {
 });
 
 // Security headers
-app.use((req, res, next) => {
+app.use((_req, res, next) => {
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   // SECURITY: X-XSS-Protection в современных браузерах отключён и может
@@ -244,12 +244,6 @@ app.use((req, res, next) => {
     
     // FIXED: Don't throw error after sending response
     // This was causing unhandled promise rejections
-  });
-
-  // Inject CSRF token into HTML for client-side use
-  app.use((req, res, next) => {
-    // Store original render if needed
-    next();
   });
 
   // importantly only setup vite in development and after

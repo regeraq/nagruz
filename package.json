@@ -8,6 +8,7 @@
     "build": "vite build && esbuild server/index.ts --platform=node --packages=external --bundle --format=esm --outdir=dist",
     "start": "cross-env NODE_ENV=production node dist/index.js",
     "check": "tsc",
+    "test:workflows": "tsx scripts/test-workflows.ts",
     "smoke": "node scripts/smoke-auth.mjs",
     "smoke:orders": "node scripts/smoke-orders.mjs",
     "smoke:contact": "node scripts/smoke-contact.mjs",

@@ -5,9 +5,11 @@ import {
   siteContent, siteContacts, cookieSettings, personalDataConsents,
   commercialProposalFiles
 } from "@shared/schema";
-import { eq, and, desc, inArray, lt, sql } from "drizzle-orm";
+import { eq, and, desc, inArray, lt, sql, count, or, ilike } from "drizzle-orm";
 import { randomInt } from "node:crypto";
 import { hashToken } from "./authCookies";
+
+type Consent = Pick<typeof personalDataConsents.$inferInsert, "userId" | "consentText" | "ipAddress" | "userAgent">;
 
 /** Сколько минут товар держится за неоплаченным заказом. */
 export const ORDER_RESERVE_MINUTES = 15;
@@ -113,7 +115,7 @@ export interface IStorage {
   updateProductPrice(id: string, price: string): Promise<any>;
   updateProductInfo(id: string, data: any): Promise<any>;
   getContact(id: string): Promise<any>;
-  createContactSubmission(data: any): Promise<any>;
+  createContactSubmission(data: typeof contactSubmissions.$inferInsert, consent: Consent): Promise<typeof contactSubmissions.$inferSelect>;
   getContactSubmissions(): Promise<any[]>;
   getContactSubmission(id: string): Promise<any>;
   deleteContactSubmission(id: string): Promise<boolean>;
@@ -130,6 +132,7 @@ export interface IStorage {
     customerName?: string | null;
     customerEmail?: string | null;
     customerPhone?: string | null;
+    consent: Consent;
     reserveMinutes?: number;
   }): Promise<CreateOrderResult>;
   releaseExpiredOrders(): Promise<number>;
@@ -424,20 +427,20 @@ export class DrizzleStorage implements IStorage {
     return result[0];
   }
 
-  async createContactSubmission(data: any) {
-    // Generate short numeric submission ID (10 digits)
-    const submissionId = data.id || `${Math.floor(Math.random() * 10000000000)}`;
-    const result = await db.insert(contactSubmissions).values({
-      id: submissionId,
-      name: data.name,
-      phone: data.phone,
-      email: data.email,
-      company: data.company,
-      message: data.message,
-      fileName: data.fileName || null,
-      fileData: data.fileData || null,
-    }).returning();
-    return result[0];
+  async createContactSubmission(data: typeof contactSubmissions.$inferInsert, consent: Consent) {
+    return db.transaction(async tx => {
+      const [submission] = await tx.insert(contactSubmissions).values({
+        id: String(randomInt(1_000_000_000, 10_000_000_000)),
+        name: data.name, phone: data.phone, email: data.email,
+        company: data.company, message: data.message,
+        // A stopped process can resume notification after the upload grace period.
+        mailStatus: "pending", mailNextAt: new Date(Date.now() + 120_000),
+      }).returning();
+      await tx.insert(personalDataConsents).values({
+        ...consent, consentType: "contact", isConsented: true, consentedAt: new Date(),
+      });
+      return submission;
+    });
   }
 
   async getContact(id: string) {
@@ -571,6 +574,7 @@ export class DrizzleStorage implements IStorage {
     customerName?: string | null;
     customerEmail?: string | null;
     customerPhone?: string | null;
+    consent: Consent;
     reserveMinutes?: number;
   }): Promise<CreateOrderResult> {
     const quantity = Math.max(1, Math.trunc(input.quantity));
@@ -640,6 +644,9 @@ export class DrizzleStorage implements IStorage {
         .where(eq(products.id, product.id))
         .returning();
 
+      await tx.insert(personalDataConsents).values({
+        ...input.consent, consentType: "order", isConsented: true, consentedAt: new Date(),
+      });
       return { ok: true as const, order, product: updatedProduct, discountPercent };
     });
   }
@@ -692,6 +699,19 @@ export class DrizzleStorage implements IStorage {
     return await db.select().from(orders)
       .where(eq(orders.userId, userId))
       .orderBy(desc(orders.createdAt));
+  }
+
+  async getOrdersPage(page: number, search: string) {
+    const pattern = `%${search}%`;
+    const filter = search ? or(ilike(orders.id, pattern), ilike(orders.customerName, pattern),
+      ilike(orders.customerEmail, pattern), ilike(orders.productId, pattern)) : undefined;
+    const [items, [summary]] = await Promise.all([
+      db.select().from(orders).where(filter).orderBy(desc(orders.createdAt), desc(orders.id))
+        .limit(25).offset((page-1)*25),
+      db.select({ total: count(), pending: sql<number>`count(*) filter (where ${orders.paymentStatus}='pending')::int` })
+        .from(orders).where(filter),
+    ]);
+    return { orders: items, ...summary };
   }
 
   async getAllOrders() {
@@ -787,6 +807,20 @@ export class DrizzleStorage implements IStorage {
       discountPercent: promo.discountPercent,
       id: promo.id,
     };
+  }
+
+  async getUsersPage(page: number, search: string) {
+    const pattern = `%${search}%`;
+    const filter = search ? or(ilike(users.email, pattern), ilike(users.firstName, pattern),
+      ilike(users.lastName, pattern), ilike(users.phone, pattern)) : undefined;
+    const [items, [summary]] = await Promise.all([
+      db.select({ id: users.id, email: users.email, firstName: users.firstName, lastName: users.lastName,
+        role: users.role, isBlocked: users.isBlocked, createdAt: users.createdAt })
+        .from(users).where(filter).orderBy(desc(users.createdAt), desc(users.id))
+        .limit(25).offset((page-1)*25),
+      db.select({ total: count() }).from(users).where(filter),
+    ]);
+    return { users: items, total: summary.total };
   }
 
   async getAllUsers() {

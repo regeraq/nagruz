@@ -1,6 +1,5 @@
 import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
-import { X } from "lucide-react";
 import { useLocation } from "wouter";
 
 export function CookieBanner() {
@@ -58,13 +57,13 @@ export function CookieBanner() {
   }
 
   return (
-    <div className="fixed top-0 left-0 right-0 z-50 bg-background border-b border-border p-4 shadow-lg">
+    <div className="fixed bottom-0 inset-x-0 z-50 bg-background border-t border-border p-4 max-h-[45dvh] overflow-auto pb-[max(16px,env(safe-area-inset-bottom))]">
       <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <div className="flex-1">
           <p className="text-sm text-muted-foreground">
             {settings.message || "Мы используем необходимые cookies для работы сайта (сессия, защита форм). Опциональные cookies и аналитика подключаются только после вашего согласия."}
           </p>
-          <div className="mt-2 flex gap-4 text-xs">
+          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2 text-xs">
             <button
               onClick={() => setLocation("/privacy-policy")}
               className="text-primary hover:underline"

@@ -1,13 +1,11 @@
 import { Suspense, lazy, useEffect } from "react";
 import { Switch, Route, useLocation } from "wouter";
 import { queryClient } from "./lib/queryClient";
-import { QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Navigation } from "@/components/navigation";
-import Home from "@/pages/home";
-import Login from "@/pages/login";
-import Register from "@/pages/register";
+import { useCurrentUser } from "@/hooks/useCurrentUser";
 import NotFound from "@/pages/not-found";
 import { CookieBanner } from "@/components/cookie-banner";
 import { SiteLocked } from "@/components/site-locked";
@@ -15,9 +13,10 @@ import { ErrorBoundary } from "@/components/error-boundary";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import { useSiteAccess } from "@/hooks/useSiteAccess";
 
-// PERF: без разделения кода вся админка (~275 КБ исходника), личный кабинет
-// и юридические страницы попадали в один бандл, который скачивал каждый
-// анонимный посетитель главной. Редко посещаемые маршруты грузятся по требованию.
+const Home = lazy(() => import("@/pages/home"));
+// Страницы витрины загружаются только после проверки режима доступа.
+const Login = lazy(() => import("@/pages/login"));
+const Register = lazy(() => import("@/pages/register"));
 const About = lazy(() => import("@/pages/about"));
 const FAQ = lazy(() => import("@/pages/faq"));
 const Contacts = lazy(() => import("@/pages/contacts"));
@@ -96,39 +95,19 @@ function ScrollToTopOnRouteChange() {
   return null;
 }
 
-/**
- * Пока в админке включён закрытый режим, анонимный посетитель видит только
- * форму входа. Это дубль серверной проверки (см. server/siteAccess.ts):
- * здесь — чтобы не мигало содержимое, там — чтобы данные реально не отдавались.
- */
-function useIsAuthenticated(enabled: boolean) {
-  return useQuery({
-    queryKey: ["/api/auth/me"],
-    queryFn: async () => {
-      const res = await fetch("/api/auth/me", { credentials: "include" });
-      if (!res.ok) return null;
-      const data = await res.json();
-      return data?.user ?? null;
-    },
-    enabled,
-    retry: false,
-    staleTime: 60 * 1000,
-  });
-}
-
 function AppContent() {
-  usePageTitle();
   const [location] = useLocation();
   const isHome = location === "/";
   const { access, isLoading: accessLoading } = useSiteAccess();
-  const { data: currentUser, isLoading: userLoading } = useIsAuthenticated(access.privateMode);
+  const { data: currentUser, isLoading: userLoading, isError } = useCurrentUser(access.privateMode);
+  usePageTitle(accessLoading || access.privateMode, !accessLoading && (!access.privateMode || !!currentUser));
 
   if (accessLoading || (access.privateMode && userLoading)) {
     return <RouteFallback />;
   }
 
   if (access.privateMode && !currentUser) {
-    return <SiteLocked notice={access.notice} />;
+    return <SiteLocked notice={isError ? "Сервис временно недоступен. Обновите страницу." : access.notice} />;
   }
 
   return (

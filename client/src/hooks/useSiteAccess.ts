@@ -7,9 +7,9 @@ export type SiteAccess = {
 };
 
 const FALLBACK: SiteAccess = {
-  privateMode: false,
-  registrationEnabled: true,
-  notice: "Сайт временно закрыт: идут технические работы.",
+  privateMode: true,
+  registrationEnabled: false,
+  notice: "Войдите с существующей учётной записью.",
 };
 
 export const SITE_ACCESS_QUERY_KEY = ["/api/site-access"];
@@ -23,7 +23,7 @@ export function useSiteAccess() {
     queryKey: SITE_ACCESS_QUERY_KEY,
     queryFn: async () => {
       const res = await fetch("/api/site-access", { credentials: "include" });
-      if (!res.ok) return FALLBACK;
+      if (!res.ok) return { ...FALLBACK, notice: "Не удалось загрузить настройки. Обновите страницу." };
       const json = await res.json();
       return {
         privateMode: Boolean(json?.privateMode),

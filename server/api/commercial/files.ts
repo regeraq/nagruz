@@ -1,11 +1,10 @@
-import { Router, type Request, type Response } from "express";
+import { Router, type Response } from "express";
 import { authenticate, requireRole, type AuthRequest } from "../../middleware/auth";
 import { fileService } from "../../services/files";
 import { commercialProposalService } from "../../services/commercial";
 import { logger } from "../../services/logger";
-import { validateUUID, validateFileName, validateMimeType, validateFileSize, checkResourceOwnership } from "../../middleware/security";
+import { validateUUID, validateFileName, validateMimeType, validateFileSize } from "../../middleware/security";
 import { calculateBase64Size } from "../../security";
-import { insertContactSubmissionSchema } from "@shared/schema";
 import { z } from "zod";
 import { rateLimiters } from "../../rateLimiter";
 

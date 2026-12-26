@@ -19,7 +19,7 @@ export const SITE_ACCESS_KEYS = {
   notice: "site_private_notice",
 } as const;
 
-export const DEFAULT_PRIVATE_NOTICE = "Сайт временно закрыт: идут технические работы.";
+export const DEFAULT_PRIVATE_NOTICE = "Войдите с существующей учётной записью.";
 
 export type SiteAccessState = {
   privateMode: boolean;
@@ -28,8 +28,8 @@ export type SiteAccessState = {
 };
 
 const DEFAULT_STATE: SiteAccessState = {
-  privateMode: false,
-  registrationEnabled: true,
+  privateMode: true,
+  registrationEnabled: false,
   notice: DEFAULT_PRIVATE_NOTICE,
 };
 
@@ -44,7 +44,9 @@ function toBool(value: unknown, fallback: boolean): boolean {
   if (value == null) return fallback;
   const s = String(value).trim().toLowerCase();
   if (s === "") return fallback;
-  return s === "true" || s === "1" || s === "yes" || s === "on";
+  if (["true", "1", "yes", "on"].includes(s)) return true;
+  if (["false", "0", "no", "off"].includes(s)) return false;
+  return fallback;
 }
 
 export function invalidateSiteAccessCache(): void {
@@ -71,9 +73,8 @@ export async function getSiteAccessState(): Promise<SiteAccessState> {
     cached = { state, expiresAt: Date.now() + STATE_TTL_MS };
     return state;
   } catch (error) {
-    // Падение БД не должно запирать сайт намертво — отдаём открытый режим.
-    console.error("[siteAccess] не удалось прочитать настройки доступа:", error);
-    return DEFAULT_STATE;
+    console.error("[siteAccess] Не удалось получить режим доступа");
+    return { ...DEFAULT_STATE, privateMode: true, registrationEnabled: false };
   }
 }
 

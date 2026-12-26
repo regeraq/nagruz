@@ -104,7 +104,10 @@ cd "$PROJECT_ROOT" || exit 1
 echo ""
 
 # Запомним SHA ДО обновления — он же точка отката.
-SHA_BEFORE="$(git rev-parse HEAD 2>/dev/null || echo 'unknown')"
+SHA_BEFORE="$(git rev-parse HEAD)"
+git diff --quiet && git diff --cached --quiet || { echo "На сервере обнаружены локальные правки. Обновление остановлено."; exit 1; }
+APP_PORT="$(grep -E '^PORT=' .env 2>/dev/null | head -n1 | cut -d'=' -f2- | tr -dc '0-9' || true)"
+APP_PORT="${APP_PORT:-5000}"
 
 # Откат к предыдущему коммиту, если деплой развалился на сборке/миграциях.
 rollback() {
@@ -114,10 +117,12 @@ rollback() {
         echo "   ⚠️  Точка отката неизвестна — откат невозможен, разбирайтесь вручную."
         return
     fi
-    git reset --hard "$SHA_BEFORE"
-    npm ci && npm run build || echo "   ⚠️  Не удалось пересобрать откатанную версию!"
-    pm2 restart loaddevice --update-env >/dev/null 2>&1 || true
-    echo "   Откат выполнен. Сайт работает на прежней версии."
+    git reset --keep "$SHA_BEFORE"
+    npm ci && npm run build || { echo "Не удалось пересобрать предыдущую версию"; return 1; }
+    printf "%s\n" "$SHA_BEFORE" > dist/revision.txt
+    pm2 restart loaddevice --update-env
+    curl -fsS --retry 8 --retry-connrefused --retry-delay 2 --max-time 5 "http://127.0.0.1:${APP_PORT:-5000}/api/health" >/dev/null
+    echo "Код предыдущей версии запущен. Проверьте совместимость схемы БД."
 }
 
 # ---------- 2. Проверка обязательных условий ----------
@@ -130,34 +135,33 @@ fi
 # Бэкап БД ПЕРЕД миграциями: если миграция испортит данные, откат кода не поможет.
 # Раньше вывод уходил в /dev/null, а неудачный бэкап был лишь предупреждением —
 # то есть миграция могла примениться вообще без свежей копии данных.
-if [ -f "scripts/backup.sh" ]; then
+BACKUP_SCRIPT="${BACKUP_SCRIPT:-scripts/backup.sh}"
+[ -f "$BACKUP_SCRIPT" ] || { echo "Нет скрипта резервного копирования"; exit 1; }
+{
     echo "💾 Шаг 0: Резервная копия БД перед миграциями..."
-    BACKUP_LOG="/tmp/loaddevice-predeploy-backup.log"
+    BACKUP_LOG="$(mktemp)"
     # Ночной бэкап от cron пишет в /var/backups/loaddevice (root, 0700).
     # Деплой идёт от deploy и туда писать не может, поэтому pre-deploy копия
     # живёт отдельно — это страховка на откат миграции, а не архив.
     PREDEPLOY_BACKUP_DIR="${PREDEPLOY_BACKUP_DIR:-$HOME/loaddevice-predeploy-backups}"
     if BACKUP_DIR="$PREDEPLOY_BACKUP_DIR" KEEP_DAYS=7 KEEP_MIN=3 \
-        bash scripts/backup.sh >"$BACKUP_LOG" 2>&1; then
+        PROJECT_DIR="$PROJECT_ROOT" bash "$BACKUP_SCRIPT" >"$BACKUP_LOG" 2>&1; then
         echo "   ✅ Бэкап создан: $PREDEPLOY_BACKUP_DIR"
     else
         echo "   ❌ Бэкап не удался — обновление остановлено."
         echo "   Лог: $BACKUP_LOG"
-        tail -n 20 "$BACKUP_LOG" || true
-        echo ""
-        echo "   Накатывать миграции без свежей копии БД нельзя: откат кода"
-        echo "   не вернёт испорченные данные. Исправьте бэкап и повторите."
-        echo "   Осознанно пропустить: SKIP_BACKUP=1 bash update-project.sh"
-        [ "${SKIP_BACKUP:-0}" = "1" ] || exit 1
-        echo "   ⚠️  SKIP_BACKUP=1 — продолжаем на свой риск"
+        exit 1
     fi
     echo ""
-fi
+}
 
 # ---------- 3. Получение последних изменений ----------
 echo "🔍 Шаг 1: Получение последних изменений с GitHub..."
 git fetch origin
-git reset --hard origin/main
+TARGET_SHA="${DEPLOY_SHA:-$(git rev-parse origin/main)}"
+git merge-base --is-ancestor "$TARGET_SHA" origin/main
+git merge --ff-only "$TARGET_SHA"
+[ "$(git rev-parse HEAD)" = "$TARGET_SHA" ] || { echo "Несовпадение версии"; exit 1; }
 SHA_AFTER="$(git rev-parse HEAD)"
 echo ""
 
@@ -180,6 +184,8 @@ if ! npm run build; then
     exit 1
 fi
 echo ""
+
+printf "%s\n" "$SHA_AFTER" > dist/revision.txt
 
 # ---------- 6. Миграции БД ----------
 # Только db:migrate: db:push интерактивен и в неинтерактивной сессии зависает.
@@ -219,13 +225,14 @@ echo ""
 # Без этой проверки скрипт рапортует «успех», даже если приложение упало
 # сразу после старта (например, из-за отсутствующей переменной окружения).
 echo "🩺 Шаг 6: Проверка работоспособности..."
-APP_PORT="$(grep -E '^PORT=' .env 2>/dev/null | head -n1 | cut -d'=' -f2- | tr -d '"'"'"' ' || true)"
-APP_PORT="${APP_PORT:-5000}"
 HEALTH_URL="http://127.0.0.1:${APP_PORT}/api/health"
 
 HEALTHY=0
 for i in $(seq 1 15); do
-    if curl -fsS --max-time 5 "$HEALTH_URL" >/dev/null 2>&1; then
+    if curl -fsS --max-time 5 "$HEALTH_URL" 2>/dev/null | node -e '
+      const h=JSON.parse(require("fs").readFileSync(0,"utf8"));
+      process.exit(h.status==="ok" && h.db?.status==="ok" && h.revision===process.argv[1] ? 0 : 1)
+    ' "$SHA_AFTER" 2>/dev/null; then
         HEALTHY=1
         echo "   ✅ Приложение отвечает на $HEALTH_URL (попытка $i)"
         break
@@ -235,8 +242,7 @@ done
 
 if [ "$HEALTHY" -ne 1 ]; then
     echo "   ❌ Приложение НЕ отвечает на $HEALTH_URL после 30 секунд."
-    echo "   Логи ошибок:"
-    pm2 logs loaddevice --lines 40 --nostream --err || true
+    echo "   Проверьте локальный журнал PM2 на сервере."
     rollback
     exit 1
 fi
@@ -260,6 +266,3 @@ else
     git log -1 --pretty=format:"   %h  %s  (%an, %ar)"
     echo ""
 fi
-echo ""
-echo "📊 Последние логи:"
-pm2 logs loaddevice --lines 20 --nostream

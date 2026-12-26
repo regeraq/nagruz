@@ -1394,3 +1394,87 @@ html.dark body::before {
 .quick-action-btn:hover::before {
   left: 100%;
 }
+
+
+/* VoltKeeper — точные табличные значения в витрине и кабинете. */
+body, html.dark body { background: hsl(var(--background)); }
+body::before, html.dark body::before { content: none; }
+.vk-login, .vk-admin, .vk-profile, .vk-hero { font-variant-numeric: tabular-nums; }
+.vk-login input { background: hsl(var(--background)); font-size: 16px; }
+.vk-hero {
+  padding-block: clamp(6rem, 13vh, 9rem) 4rem;
+  display: grid;
+  align-content: center;
+  min-height: min(94svh, 920px);
+}
+.vk-instrument {
+  color: #f8fafc;
+  background: #192635;
+  border: 1px solid #354555;
+  border-radius: 16px;
+  padding: clamp(1.25rem, 3vw, 2.5rem);
+}
+.vk-instrument figcaption {
+  padding-bottom: 16px;
+  border-bottom: 1px solid #405060;
+}
+:is(.vk-admin, .vk-profile) :is(.shadow-xl,.shadow-2xl,.shadow-lg,.shadow-md) {
+  box-shadow: none;
+}
+:is(.vk-admin, .vk-profile) .backdrop-blur-xl {
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+  backdrop-filter: none;
+}
+:is(.vk-admin, .vk-profile) .bg-clip-text.text-transparent {
+  color: hsl(var(--foreground));
+  background-image: none;
+}
+:is(.vk-admin, .vk-profile) .bg-gradient-to-br.text-white,
+:is(.vk-admin, .vk-profile) button.bg-gradient-to-r.text-white {
+  background: #155eb7;
+}
+:is(.vk-admin, .vk-profile) .absolute.h-1.bg-gradient-to-r { display: none; }
+:is(.vk-admin, .vk-profile) .font-bold { font-weight: 600; }
+.vk-admin aside nav button { min-height: 36px; }
+.vk-admin aside nav button > div > div { padding: 2px; }
+.vk-admin main { overflow-wrap: anywhere; }
+.vk-admin main [data-slot="chart"] { overflow-wrap: normal; }
+@media (max-width: 639px) {
+  .vk-hero { padding-block: 6rem 2rem; min-height: auto; }
+  .vk-admin main > div > .overflow-hidden > div { padding-inline: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto !important; }
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+  .scroll-animate, .scroll-animate-arrow { opacity: 1; transform: none; }
+}
+
+@media (max-width: 767px) {
+  .vk-table, .vk-table tbody, .vk-table tbody tr { display: block; width: 100%; }
+  .vk-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .vk-table tbody tr { padding-block: 12px; }
+  .vk-table tbody td[data-label] {
+    display: block;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    padding: 6px 0;
+    max-width: 100%;
+  }
+  .vk-table tbody td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 4px;
+    font-size: 12px;
+    color: hsl(var(--muted-foreground));
+  }
+  .vk-table td > div.flex { flex-wrap: wrap; }
+  .vk-table td button { min-height: 36px; }
+}

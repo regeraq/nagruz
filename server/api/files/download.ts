@@ -1,4 +1,4 @@
-import { Router, type Request, type Response } from "express";
+import { Router, type Response } from "express";
 import { authenticate, requireRole, type AuthRequest } from "../../middleware/auth";
 import { fileService } from "../../services/files";
 import { logger } from "../../services/logger";

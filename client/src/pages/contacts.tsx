@@ -1,11 +1,12 @@
 import { useState, useEffect, useMemo } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { getQueryFn, apiRequest } from "@/lib/queryClient";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCurrentUser } from "@/hooks/useCurrentUser";
+import { apiRequest } from "@/lib/queryClient";
 import { Breadcrumbs } from "@/components/breadcrumbs";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
-import { Phone, Mail, MapPin, Send, Clock, Loader2, MessageCircle, Link as LinkIcon } from "lucide-react";
+import { Phone, Mail, MapPin, Send, Clock, Loader2, MessageCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -31,13 +32,7 @@ export default function Contacts() {
   const [consentPersonalData, setConsentPersonalData] = useState(false);
   const [consentDataProcessing, setConsentDataProcessing] = useState(false);
 
-  const { data: userData } = useQuery<{
-    success: boolean;
-    user?: { firstName?: string; lastName?: string; email?: string; phone?: string };
-  } | null>({
-    queryKey: ['/api/auth/me'],
-    queryFn: getQueryFn({ on401: "returnNull" }),
-  });
+  const { data: user } = useCurrentUser();
 
   // Публичные настройки сайта (email/phone/address + SEO + 152-ФЗ)
   const { data: settingsData } = useQuery<any>({
@@ -120,16 +115,14 @@ export default function Contacts() {
   }
 
   useEffect(() => {
-    if (userData?.success && userData?.user) {
-      const user = userData.user;
-      setFormData(prev => ({
-        ...prev,
-        name: `${user.firstName || ""} ${user.lastName || ""}`.trim() || prev.name,
-        email: user.email || prev.email,
-        phone: user.phone || prev.phone,
-      }));
-    }
-  }, [userData]);
+    if (!user) return;
+    setFormData(prev => ({
+      ...prev,
+      name: prev.name || [user.firstName, user.lastName].filter(Boolean).join(" "),
+      email: prev.email || user.email,
+      phone: prev.phone || user.phone || "",
+    }));
+  }, [user?.id]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -156,13 +149,13 @@ export default function Contacts() {
       if (response.ok && payload.success) {
         toast({
           title: "Спасибо!",
-          description: "Ваша заявка успешно отправлена. Мы свяжемся с вами в ближайшее время.",
+          description: "Заявка принята. Мы свяжемся с вами в ближайшее время.",
           variant: "default",
         });
         setFormData({
-          name: userData?.user ? `${userData.user.firstName || ""} ${userData.user.lastName || ""}`.trim() : "",
-          email: userData?.user?.email || "",
-          phone: userData?.user?.phone || "",
+          name: [user?.firstName, user?.lastName].filter(Boolean).join(" "),
+          email: user?.email || "",
+          phone: user?.phone || "",
           company: "",
           message: "",
         });
@@ -358,7 +351,7 @@ export default function Contacts() {
             {submitSuccess && (
               <Alert className="mb-4">
                 <AlertDescription className="text-xs sm:text-sm">
-                  ✓ Заявка успешно отправлена! Мы свяжемся с вами в ближайшее время.
+                  Заявка принята. Мы свяжемся с вами в ближайшее время.
                 </AlertDescription>
               </Alert>
             )}
